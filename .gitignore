@@ -1,0 +1,37 @@
+# 构建产物
+build/
+out/
+dist/
+*.exe
+*.obj
+*.o
+*.a
+*.lib
+
+# IDE 文件
+.vs/
+.vscode/*.log
+.idea/
+*.user
+*.suo
+*.sdf
+*.opensdf
+*.aps
+
+# 系统文件
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# 下载的工具链
+mingw.7z
+mingw.zip
+mingw64/
+mingw32/
+*.7z
+*.zip
+
+# 调试符号
+*.pdb
+*.ilk
+*.map

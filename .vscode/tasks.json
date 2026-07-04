@@ -1,0 +1,46 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "build-debug",
+            "type": "shell",
+            "command": "cmake --build build --config Debug",
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": ["$gcc"],
+            "dependsOn": "configure"
+        },
+        {
+            "label": "build-release",
+            "type": "shell",
+            "command": "cmake --build build --config Release --parallel",
+            "group": { "kind": "build", "isDefault": false },
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "configure",
+            "type": "shell",
+            "command": "cmake -B build -G \"MinGW Makefiles\" -DCMAKE_BUILD_TYPE=Debug",
+            "problemMatcher": []
+        },
+        {
+            "label": "configure-release",
+            "type": "shell",
+            "command": "cmake -B build -G \"MinGW Makefiles\" -DCMAKE_BUILD_TYPE=Release",
+            "problemMatcher": []
+        },
+        {
+            "label": "clean",
+            "type": "shell",
+            "command": "cmake --build build --target clean",
+            "problemMatcher": []
+        },
+        {
+            "label": "rebuild",
+            "type": "shell",
+            "command": "cmake --build build --clean-first --parallel",
+            "group": { "kind": "build", "isDefault": false },
+            "problemMatcher": ["$gcc"],
+            "dependsOn": "configure"
+        }
+    ]
+}

@@ -1,0 +1,13 @@
+{
+    "files.encoding": "utf8",
+    "files.associations": {
+        "*.h": "cpp",
+        "*.cpp": "cpp"
+    },
+    "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+    "cmake.configureOnOpen": false,
+    "cmake.buildDirectory": "${workspaceFolder}/build",
+    "cmake.generator": "MinGW Makefiles",
+    "editor.formatOnSave": false,
+    "terminal.integrated.defaultProfile.windows": "PowerShell"
+}

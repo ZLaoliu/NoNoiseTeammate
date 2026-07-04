@@ -1,0 +1,19 @@
+{
+    "version": 4,
+    "configurations": [
+        {
+            "name": "Win32",
+            "includePath": [
+                "${workspaceFolder}/src",
+                "${env:MINGW_PREFIX}/include",
+                "${env:MINGW_PREFIX}/x86_64-w64-mingw32/include",
+                "${default}"
+            ],
+            "defines": ["_DEBUG", "UNICODE", "_UNICODE", "_WIN32_WINNT=0x0A00"],
+            "cStandard": "c17",
+            "cppStandard": "c++17",
+            "intelliSenseMode": "windows-gcc-x64",
+            "compilerPath": "${env:MINGW_PREFIX}/bin/g++.exe"
+        }
+    ]
+}
