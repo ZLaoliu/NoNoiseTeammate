@@ -133,11 +133,7 @@ bool BluetoothManager::Connect(const std::wstring& address) {
 
     // 若未配对，先配对
     if (!info.fAuthenticated) {
-        BLUETOOTH_AUTHENTICATE_RESPONSE resp{};
-        resp.authMethod = BLUETOOTH_AUTHENTICATION_METHOD_NUMERIC_COMPARISON;
-        resp.bthAddressRemote = addr;
-        resp.dwSize = sizeof(resp);
-        // 尝试无 PIN 配对
+        // 尝试无 PIN 配对（系统会弹出配对请求 UI）
         err = BluetoothAuthenticateDeviceEx(nullptr, nullptr, &info, nullptr,
             MITMProtectionNotRequired);
         if (err != ERROR_SUCCESS && err != ERROR_NO_MORE_ITEMS) {

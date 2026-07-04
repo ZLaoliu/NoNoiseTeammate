@@ -1,6 +1,7 @@
 #pragma once
 // app.h - 全局应用定义与工具函数
 #include <windows.h>
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <memory>

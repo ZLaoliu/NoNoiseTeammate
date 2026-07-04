@@ -4,10 +4,22 @@
         "*.h": "cpp",
         "*.cpp": "cpp"
     },
-    "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
     "cmake.configureOnOpen": false,
     "cmake.buildDirectory": "${workspaceFolder}/build",
     "cmake.generator": "MinGW Makefiles",
-    "editor.formatOnSave": false,
-    "terminal.integrated.defaultProfile.windows": "PowerShell"
+    "cmake.mingwPath": "C:/mingw64",
+    "C_Cpp.default.compilerPath": "C:/mingw64/bin/g++.exe",
+    "C_Cpp.default.includePath": [
+        "${workspaceFolder}/src",
+        "C:/mingw64/include",
+        "C:/mingw64/x86_64-w64-mingw32/include"
+    ],
+    "C_Cpp.default.defines": ["UNICODE", "_UNICODE", "_WIN32_WINNT=0x0A00"],
+    "C_Cpp.default.cppStandard": "c++17",
+    "C_Cpp.default.intelliSenseMode": "windows-gcc-x64",
+    "terminal.integrated.env.windows": {
+        "PATH": "C:\\mingw64\\bin;${env:PATH}"
+    },
+    "terminal.integrated.defaultProfile.windows": "PowerShell",
+    "editor.formatOnSave": false
 }
