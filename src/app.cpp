@@ -1,8 +1,18 @@
 #include "app.h"
 #include <cstdarg>
 #include <cstdio>
+#include <mutex>
 
 namespace app {
+
+// 日志回调（线程安全）
+static std::mutex g_logMutex;
+static LogCallback g_logCallback;
+
+void SetLogCallback(LogCallback cb) {
+    std::lock_guard<std::mutex> lk(g_logMutex);
+    g_logCallback = std::move(cb);
+}
 
 std::wstring AddressToString(uint64_t addr) {
     wchar_t buf[24];
@@ -37,6 +47,13 @@ void Log(const wchar_t* fmt, ...) {
     if (n > 0) {
         OutputDebugStringW(buf);
         OutputDebugStringW(L"\n");
+        // 转发给 GUI（线程安全）
+        LogCallback cb;
+        {
+            std::lock_guard<std::mutex> lk(g_logMutex);
+            cb = g_logCallback;
+        }
+        if (cb) cb(buf);
     }
 }
 

@@ -49,6 +49,7 @@ public:
 
     // 当前连接状态
     ConnState GetState() const { return state_; }
+    bool IsScanning() const { return scanning_; }
     std::wstring GetConnectedAddress() const;
 
 private:

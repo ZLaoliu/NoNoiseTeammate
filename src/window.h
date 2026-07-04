@@ -30,6 +30,9 @@ private:
         IDC_BTN_STOP,
         IDC_BTN_REFRESH,
         IDC_STATUSBAR,
+        IDC_LOG_PANEL,
+        IDC_LOG_LABEL,
+        IDC_BTN_CLEAR_LOG,
     };
 
     void OnCreate();
@@ -42,9 +45,12 @@ private:
     void OnStop();
     void OnRefresh();
     void OnVolumeChanged(int pos);
+    void OnLog(const std::wstring& msg);
+    void OnClearLog();
     void UpdateDeviceList();
     void UpdateStatus(const std::wstring& text);
     void UpdateButtons();
+    void AppendLog(const std::wstring& msg);
 
     HWND hwnd_ = nullptr;
     HWND hList_ = nullptr;
@@ -55,6 +61,9 @@ private:
     HWND hStop_ = nullptr;
     HWND hRefresh_ = nullptr;
     HWND hStatus_ = nullptr;
+    HWND hLogLabel_ = nullptr;
+    HWND hLogPanel_ = nullptr;
+    HWND hClearLog_ = nullptr;
 
     bt::BluetoothManager btMgr_;
     audio::AudioSessionManager audioMgr_;

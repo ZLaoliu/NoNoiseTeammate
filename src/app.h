@@ -14,8 +14,8 @@ constexpr const wchar_t* kAppTitle = L"不吵队友";
 constexpr const wchar_t* kAppClass = L"NoNoiseTeammateWnd";
 
 // 主窗口尺寸
-constexpr int kWindowWidth = 480;
-constexpr int kWindowHeight = 560;
+constexpr int kWindowWidth = 520;
+constexpr int kWindowHeight = 680;
 
 // 自定义窗口消息
 enum : UINT {
@@ -27,7 +27,15 @@ enum : UINT {
     WM_BT_CONN_CHANGED,
     // 音频流状态变化
     WM_AUDIO_STATE_CHANGED,
+    // 日志消息（lParam=std::wstring*，需由接收方 delete）
+    WM_APP_LOG,
 };
+
+// 日志回调类型
+using LogCallback = std::function<void(const std::wstring&)>;
+
+// 设置日志回调（线程安全，可为 nullptr 取消）
+void SetLogCallback(LogCallback cb);
 
 // 蓝牙设备信息
 struct BluetoothDevice {

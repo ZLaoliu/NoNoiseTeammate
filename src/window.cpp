@@ -84,6 +84,7 @@ LRESULT MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case IDC_BTN_START: OnStart(); return 0;
         case IDC_BTN_STOP:  OnStop(); return 0;
         case IDC_BTN_REFRESH: OnRefresh(); return 0;
+        case IDC_BTN_CLEAR_LOG: OnClearLog(); return 0;
         }
         break;
     case WM_HSCROLL:
@@ -106,32 +107,33 @@ LRESULT MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case app::WM_AUDIO_STATE_CHANGED:
         OnAudioStateChanged(static_cast<UINT>(wp));
         return 0;
-    case WM_SIZE: {
-        // 简单布局：保持控件位置
+    case app::WM_APP_LOG:
+        OnLog(*reinterpret_cast<std::wstring*>(lp));
+        delete reinterpret_cast<std::wstring*>(lp);
         return 0;
-    }
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
 void MainWindow::OnCreate() {
+    const int W = app::kWindowWidth;
     // 创建设备列表
     hList_ = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTBOXW, L"",
         WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY | LBS_HASSTRINGS,
-        15, 15, 450, 260, hwnd_, reinterpret_cast<HMENU>(IDC_DEVICE_LIST),
+        15, 15, W - 30, 220, hwnd_, reinterpret_cast<HMENU>(IDC_DEVICE_LIST),
         GetModuleHandleW(nullptr), nullptr);
 
     // 音量标签
     hVolLabel_ = CreateWindowExW(0, WC_STATICW, L"手机音频音量：",
         WS_CHILD | WS_VISIBLE,
-        15, 290, 120, 20, hwnd_,
+        15, 245, 120, 20, hwnd_,
         reinterpret_cast<HMENU>(IDC_VOLUME_LABEL),
         GetModuleHandleW(nullptr), nullptr);
 
     // 音量滑块
     hSlider_ = CreateWindowExW(0, TRACKBAR_CLASSW, L"",
         WS_CHILD | WS_VISIBLE | TBS_HORZ | TBS_AUTOTICKS | TBS_TOOLTIPS,
-        15, 315, 380, 30, hwnd_,
+        15, 270, W - 105, 30, hwnd_,
         reinterpret_cast<HMENU>(IDC_VOLUME_SLIDER),
         GetModuleHandleW(nullptr), nullptr);
     SendMessageW(hSlider_, TBM_SETRANGE, FALSE, MAKELPARAM(0, 100));
@@ -141,41 +143,84 @@ void MainWindow::OnCreate() {
     // 音量数值
     hVolValue_ = CreateWindowExW(0, WC_STATICW, L"100%",
         WS_CHILD | WS_VISIBLE | SS_RIGHT,
-        405, 320, 60, 20, hwnd_,
+        W - 80, 275, 65, 20, hwnd_,
         reinterpret_cast<HMENU>(IDC_VOLUME_VALUE),
         GetModuleHandleW(nullptr), nullptr);
 
     // 按钮
+    int btnY = 315;
+    int btnW = (W - 30 - 20) / 3;
     hStart_ = CreateWindowExW(0, WC_BUTTONW, L"开启",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-        15, 365, 140, 36, hwnd_,
+        15, btnY, btnW, 36, hwnd_,
         reinterpret_cast<HMENU>(IDC_BTN_START),
         GetModuleHandleW(nullptr), nullptr);
 
     hStop_ = CreateWindowExW(0, WC_BUTTONW, L"停止",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-        170, 365, 140, 36, hwnd_,
+        15 + btnW + 10, btnY, btnW, 36, hwnd_,
         reinterpret_cast<HMENU>(IDC_BTN_STOP),
         GetModuleHandleW(nullptr), nullptr);
 
     hRefresh_ = CreateWindowExW(0, WC_BUTTONW, L"刷新列表",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-        325, 365, 140, 36, hwnd_,
+        15 + (btnW + 10) * 2, btnY, btnW, 36, hwnd_,
         reinterpret_cast<HMENU>(IDC_BTN_REFRESH),
         GetModuleHandleW(nullptr), nullptr);
 
     // 状态栏
     hStatus_ = CreateWindowExW(0, WC_STATICW, L"就绪",
         WS_CHILD | WS_VISIBLE | SS_LEFT,
-        15, 415, 450, 24, hwnd_,
+        15, 360, W - 30, 22, hwnd_,
         reinterpret_cast<HMENU>(IDC_STATUSBAR),
         GetModuleHandleW(nullptr), nullptr);
 
+    // 日志标签和清空按钮
+    hLogLabel_ = CreateWindowExW(0, WC_STATICW, L"运行日志：",
+        WS_CHILD | WS_VISIBLE,
+        15, 390, 80, 20, hwnd_,
+        reinterpret_cast<HMENU>(IDC_LOG_LABEL),
+        GetModuleHandleW(nullptr), nullptr);
+
+    hClearLog_ = CreateWindowExW(0, WC_BUTTONW, L"清空",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        W - 95, 388, 80, 22, hwnd_,
+        reinterpret_cast<HMENU>(IDC_BTN_CLEAR_LOG),
+        GetModuleHandleW(nullptr), nullptr);
+
+    // 日志面板（只读多行编辑框）
+    hLogPanel_ = CreateWindowExW(WS_EX_CLIENTEDGE, WC_EDITW, L"",
+        WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE |
+        ES_READONLY | ES_AUTOVSCROLL,
+        15, 415, W - 30, 220, hwnd_,
+        reinterpret_cast<HMENU>(IDC_LOG_PANEL),
+        GetModuleHandleW(nullptr), nullptr);
+
+    // 使用等宽字体显示日志
+    HFONT hMono = CreateFontW(13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, FF_DONTCARE, L"Consolas");
+    if (hMono) {
+        SendMessageW(hLogPanel_, WM_SETFONT, reinterpret_cast<WPARAM>(hMono), TRUE);
+    }
+
     // 应用字体
     for (HWND h : {hList_, hVolLabel_, hSlider_, hVolValue_,
-                    hStart_, hStop_, hRefresh_, hStatus_}) {
+                    hStart_, hStop_, hRefresh_, hStatus_, hLogLabel_, hClearLog_}) {
         SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(hFont_), TRUE);
     }
+
+    // 设置日志回调：将日志通过 PostMessage 转发到主窗口（线程安全）
+    app::SetLogCallback([this](const std::wstring& msg) {
+        if (hwnd_) {
+            // 复制到堆，PostMessage 异步发送
+            auto* p = new std::wstring(msg);
+            if (!PostMessage(hwnd_, app::WM_APP_LOG, 0,
+                reinterpret_cast<LPARAM>(p))) {
+                delete p;
+            }
+        }
+    });
 
     // 初始化音频管理器
     audioMgr_.Init();
@@ -183,15 +228,18 @@ void MainWindow::OnCreate() {
 
     // 自动扫描
     if (!btMgr_.IsAvailable()) {
+        AppendLog(L"[!] 未检测到蓝牙适配器");
         UpdateStatus(L"未检测到蓝牙适配器");
     } else {
-        UpdateStatus(L"正在扫描蓝牙设备...");
+        AppendLog(L"[*] 蓝牙适配器就绪，开始扫描已配对设备...");
+        UpdateStatus(L"正在扫描已配对设备...");
         btMgr_.StartScan(hwnd_);
     }
     UpdateButtons();
 }
 
 void MainWindow::OnDestroy() {
+    app::SetLogCallback(nullptr);
     audioMgr_.Stop();
     btMgr_.Disconnect();
 }
@@ -216,7 +264,7 @@ void MainWindow::OnScanDone() {
     // 用蓝牙管理器返回的完整列表覆盖
     devices_ = btMgr_.GetDevices();
     UpdateDeviceList();
-    UpdateStatus(L"扫描完成，共 " + std::to_wstring(devices_.size()) + L" 个设备");
+    UpdateStatus(L"扫描完成，共 " + std::to_wstring(devices_.size()) + L" 个已配对设备");
     UpdateButtons();
 }
 
@@ -274,8 +322,10 @@ void MainWindow::OnStop() {
 }
 
 void MainWindow::OnRefresh() {
+    if (btMgr_.IsScanning()) return;
     SendMessageW(hList_, LB_RESETCONTENT, 0, 0);
     devices_.clear();
+    AppendLog(L"[*] 开始重新扫描...");
     UpdateStatus(L"正在扫描...");
     UpdateButtons();
     btMgr_.StartScan(hwnd_);
@@ -305,13 +355,48 @@ void MainWindow::UpdateStatus(const std::wstring& text) {
 }
 
 void MainWindow::UpdateButtons() {
-    BOOL enableStart = !connecting_ && connectedAddr_.empty();
+    // 扫描中或连接中禁用刷新按钮
+    bool busy = connecting_ || btMgr_.IsScanning();
+    BOOL enableStart = !connecting_ && connectedAddr_.empty() && !btMgr_.IsScanning();
     BOOL enableStop = !connecting_ && !connectedAddr_.empty();
-    BOOL enableRefresh = !btMgr_.IsAvailable() ? FALSE :
-        (connecting_ ? FALSE : TRUE);
+    BOOL enableRefresh = !busy && btMgr_.IsAvailable();
     EnableWindow(hStart_, enableStart);
     EnableWindow(hStop_, enableStop);
     EnableWindow(hRefresh_, enableRefresh);
+}
+
+void MainWindow::AppendLog(const std::wstring& msg) {
+    // 加时间戳
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    wchar_t ts[16];
+    swprintf(ts, 16, L"%02d:%02d:%02d ", st.wHour, st.wMinute, st.wSecond);
+    std::wstring line = ts + msg + L"\r\n";
+
+    // 追加到日志面板
+    int len = GetWindowTextLengthW(hLogPanel_);
+    SendMessageW(hLogPanel_, EM_SETSEL, len, len);
+    SendMessageW(hLogPanel_, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(line.c_str()));
+
+    // 限制日志长度（保留最后 32KB）
+    if (len > 32768) {
+        wchar_t* buf = new wchar_t[len + 1];
+        GetWindowTextW(hLogPanel_, buf, len + 1);
+        std::wstring s(buf);
+        delete[] buf;
+        if (s.size() > 16384) {
+            s = s.substr(s.size() - 16384);
+            SetWindowTextW(hLogPanel_, s.c_str());
+        }
+    }
+}
+
+void MainWindow::OnLog(const std::wstring& msg) {
+    AppendLog(msg);
+}
+
+void MainWindow::OnClearLog() {
+    SetWindowTextW(hLogPanel_, L"");
 }
 
 } // namespace win
