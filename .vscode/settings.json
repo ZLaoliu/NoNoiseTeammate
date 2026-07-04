@@ -6,7 +6,8 @@
     },
     "cmake.configureOnOpen": false,
     "cmake.buildDirectory": "${workspaceFolder}/build",
-    "cmake.generator": "MinGW Makefiles",
+    "cmake.generator": "Ninja",
+    "cmake.cmakePath": "C:/mingw64/bin/cmake.exe",
     "cmake.mingwPath": "C:/mingw64",
     "C_Cpp.default.compilerPath": "C:/mingw64/bin/g++.exe",
     "C_Cpp.default.includePath": [

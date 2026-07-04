@@ -4,22 +4,31 @@
         {
             "label": "configure-debug",
             "type": "shell",
-            "command": "cmake -B build -G \"MinGW Makefiles\" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=C:/mingw64/bin/g++.exe",
-            "options": { "env": { "PATH": "C:\\mingw64\\bin;${env:PATH}" } },
+            "command": "& 'C:/mingw64/bin/cmake.exe' -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=C:/mingw64/bin/g++.exe -DCMAKE_MAKE_PROGRAM=C:/mingw64/bin/ninja.exe",
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": { "PATH": "C:\\mingw64\\bin;${env:PATH}" }
+            },
             "problemMatcher": []
         },
         {
             "label": "configure-release",
             "type": "shell",
-            "command": "cmake -B build -G \"MinGW Makefiles\" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=C:/mingw64/bin/g++.exe",
-            "options": { "env": { "PATH": "C:\\mingw64\\bin;${env:PATH}" } },
+            "command": "& 'C:/mingw64/bin/cmake.exe' -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=C:/mingw64/bin/g++.exe -DCMAKE_MAKE_PROGRAM=C:/mingw64/bin/ninja.exe",
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": { "PATH": "C:\\mingw64\\bin;${env:PATH}" }
+            },
             "problemMatcher": []
         },
         {
             "label": "build-debug",
             "type": "shell",
-            "command": "cmake --build build --parallel",
-            "options": { "env": { "PATH": "C:\\mingw64\\bin;${env:PATH}" } },
+            "command": "& 'C:/mingw64/bin/cmake.exe' --build build --parallel",
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": { "PATH": "C:\\mingw64\\bin;${env:PATH}" }
+            },
             "group": { "kind": "build", "isDefault": true },
             "problemMatcher": ["$gcc"],
             "dependsOn": "configure-debug"
@@ -27,8 +36,11 @@
         {
             "label": "build-release",
             "type": "shell",
-            "command": "cmake --build build --parallel",
-            "options": { "env": { "PATH": "C:\\mingw64\\bin;${env:PATH}" } },
+            "command": "& 'C:/mingw64/bin/cmake.exe' --build build --parallel",
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": { "PATH": "C:\\mingw64\\bin;${env:PATH}" }
+            },
             "group": { "kind": "build", "isDefault": false },
             "problemMatcher": ["$gcc"],
             "dependsOn": "configure-release"
@@ -36,15 +48,21 @@
         {
             "label": "clean",
             "type": "shell",
-            "command": "cmake --build build --target clean",
-            "options": { "env": { "PATH": "C:\\mingw64\\bin;${env:PATH}" } },
+            "command": "& 'C:/mingw64/bin/ninja.exe' -C build clean",
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": { "PATH": "C:\\mingw64\\bin;${env:PATH}" }
+            },
             "problemMatcher": []
         },
         {
             "label": "rebuild",
             "type": "shell",
-            "command": "cmake --build build --clean-first --parallel",
-            "options": { "env": { "PATH": "C:\\mingw64\\bin;${env:PATH}" } },
+            "command": "& 'C:/mingw64/bin/cmake.exe' --build build --clean-first --parallel",
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": { "PATH": "C:\\mingw64\\bin;${env:PATH}" }
+            },
             "group": { "kind": "build", "isDefault": false },
             "problemMatcher": ["$gcc"],
             "dependsOn": "configure-debug"
@@ -52,7 +70,8 @@
         {
             "label": "run",
             "type": "shell",
-            "command": "${workspaceFolder}/build/dist/NoNoiseTeammate.exe",
+            "command": "& '${workspaceFolder}/build/dist/NoNoiseTeammate.exe'",
+            "options": { "cwd": "${workspaceFolder}" },
             "dependsOn": "build-debug"
         }
     ]
