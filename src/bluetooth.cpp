@@ -2,6 +2,7 @@
 #include <bluetoothapis.h>
 #include <bthdef.h>
 #include <bthsdpdef.h>
+#include <cstddef>
 #pragma comment(lib, "bthprops.lib")
 #pragma comment(lib, "bluetoothapis.lib")
 
@@ -46,6 +47,21 @@ bool BluetoothManager::StartScan(HWND notifyWnd) {
 
 void BluetoothManager::ScanThread(HWND wnd) {
     app::Log(L"[BT] 开始扫描已配对设备...");
+    // 结构体布局诊断（第一次扫描时打印）
+    static bool diagPrinted = false;
+    if (!diagPrinted) {
+        diagPrinted = true;
+        app::Log(L"[BT] 结构体大小: BLUETOOTH_DEVICE_INFO=%zu, ADDRESS=%zu",
+            sizeof(BLUETOOTH_DEVICE_INFO), sizeof(BLUETOOTH_ADDRESS));
+        app::Log(L"[BT] 字段偏移: dwSize=%zu Address=%zu ulClass=%zu fConn=%zu fRem=%zu fAuth=%zu szName=%zu",
+            offsetof(BLUETOOTH_DEVICE_INFO, dwSize),
+            offsetof(BLUETOOTH_DEVICE_INFO, Address),
+            offsetof(BLUETOOTH_DEVICE_INFO, ulClassofDevice),
+            offsetof(BLUETOOTH_DEVICE_INFO, fConnected),
+            offsetof(BLUETOOTH_DEVICE_INFO, fRemembered),
+            offsetof(BLUETOOTH_DEVICE_INFO, fAuthenticated),
+            offsetof(BLUETOOTH_DEVICE_INFO, szName));
+    }
     // 只扫描已配对/已连接的设备，不发起 inquiry 发现新设备
     // 这样扫描速度快，且只显示与电脑已建立关系的手机
     BLUETOOTH_DEVICE_SEARCH_PARAMS sp{};
@@ -67,15 +83,42 @@ void BluetoothManager::ScanThread(HWND wnd) {
     if (hFind) {
         do {
             scanned++;
+            // 第一个设备：打印原始字节诊断
+            static bool firstDevice = true;
+            if (firstDevice) {
+                firstDevice = false;
+                BYTE* p = (BYTE*)&info;
+                std::wstring hex;
+                for (int i = 0; i < 72; i++) {
+                    wchar_t b[4];
+                    swprintf(b, 4, L"%02X ", p[i]);
+                    hex += b;
+                    if ((i+1) % 16 == 0) hex += L"\n[BT]             ";
+                }
+                app::Log(L"[BT] 设备原始字节 (前72字节):\n[BT]             %s", hex.c_str());
+            }
+
             app::BluetoothDevice d;
             d.addressU64 = info.Address.ullLong;
             d.address = app::AddressToString(info.Address.ullLong);
             d.name = info.szName;
             d.connected = info.fConnected != FALSE;
 
-            app::Log(L"[BT] 发现设备: %s [%s] connected=%d remembered=%d authenticated=%d",
+            // 如果名字异常短，用 BluetoothGetDeviceInfo 重新获取
+            if (d.name.size() < 2) {
+                BLUETOOTH_DEVICE_INFO info2{};
+                info2.dwSize = sizeof(info2);
+                info2.Address.ullLong = info.Address.ullLong;
+                if (ERROR_SUCCESS == BluetoothGetDeviceInfo(nullptr, &info2)) {
+                    d.name = info2.szName;
+                    d.connected = info2.fConnected != FALSE;
+                }
+            }
+
+            app::Log(L"[BT] 发现设备: %s [%s] connected=%d remembered=%d authenticated=%d class=0x%lx",
                 d.name.c_str(), d.address.c_str(),
-                (int)d.connected, (int)info.fRemembered, (int)info.fAuthenticated);
+                (int)d.connected, (int)info.fRemembered, (int)info.fAuthenticated,
+                (unsigned long)info.ulClassofDevice);
 
             // 检查 A2DP 服务支持
             d.a2dpSupported = false;

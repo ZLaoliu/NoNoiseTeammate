@@ -273,15 +273,18 @@ void MainWindow::OnConnChanged(UINT state, const std::wstring& addr) {
     switch (state) {
     case 1: // 已连接
         connectedAddr_ = addr;
-        UpdateStatus(L"已连接：" + addr);
+        UpdateStatus(L"蓝牙已连接，请在手机选择音频输出到电脑");
+        AppendLog(L"[BT] 蓝牙连接成功，请在手机端选择媒体音频输出到电脑");
         break;
     case 2: // 已断开
         connectedAddr_.clear();
         UpdateStatus(L"已断开");
+        AppendLog(L"[BT] 蓝牙已断开");
         break;
     case 3: // 失败
         connectedAddr_.clear();
-        UpdateStatus(L"连接失败");
+        UpdateStatus(L"连接失败，请查看日志详情");
+        AppendLog(L"[BT] 连接失败");
         break;
     }
     UpdateButtons();
@@ -289,9 +292,13 @@ void MainWindow::OnConnChanged(UINT state, const std::wstring& addr) {
 
 void MainWindow::OnAudioStateChanged(UINT active) {
     if (active) {
-        UpdateStatus(L"检测到 A2DP 音频流，开始播放");
+        std::wstring name = audioMgr_.GetEndpointName();
+        if (name.empty()) name = L"未知设备";
+        UpdateStatus(L"已连接音频流: " + name);
+        AppendLog(L"[Audio] 音频流已建立: " + name);
     } else {
         UpdateStatus(L"等待音频流...");
+        AppendLog(L"[Audio] 音频流已断开");
     }
 }
 
@@ -355,11 +362,14 @@ void MainWindow::UpdateStatus(const std::wstring& text) {
 }
 
 void MainWindow::UpdateButtons() {
-    // 扫描中或连接中禁用刷新按钮
     bool busy = connecting_ || btMgr_.IsScanning();
-    BOOL enableStart = !connecting_ && connectedAddr_.empty() && !btMgr_.IsScanning();
-    BOOL enableStop = !connecting_ && !connectedAddr_.empty();
-    BOOL enableRefresh = !busy && btMgr_.IsAvailable();
+    bool connected = !connectedAddr_.empty();
+    // 开启：空闲且未连接时可用
+    BOOL enableStart = !busy && !connected;
+    // 停止：已连接时可用
+    BOOL enableStop = !connecting_ && connected;
+    // 刷新：扫描中禁用，连接中也禁用（避免干扰）
+    BOOL enableRefresh = !busy && !connected && btMgr_.IsAvailable();
     EnableWindow(hStart_, enableStart);
     EnableWindow(hStop_, enableStop);
     EnableWindow(hRefresh_, enableRefresh);

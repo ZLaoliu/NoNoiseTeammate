@@ -1,17 +1,58 @@
 #include "audio.h"
 #include <propvarutil.h>
 #include <chrono>
+#include <cwctype>
 
-// PKEY_Device_FriendlyName 定义（避免依赖 functiondiscoverykeys.h）
-static const PROPERTYKEY PKEY_Device_FriendlyName_Local = {
+// PKEY_Device_FriendlyName (pid=14, 不是2!)
+static const PROPERTYKEY PKEY_DevFriendlyName = {
     { 0xa45c254e, 0xdf1c, 0x4efd,
-        { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 2 };
-#define PKEY_Device_FriendlyName PKEY_Device_FriendlyName_Local
+        { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 14 };
 
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "avrt.lib")
 
 namespace audio {
+
+static std::wstring GetDeviceName(IMMDevice* dev) {
+    IPropertyStore* props = nullptr;
+    std::wstring name;
+    if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &props)) && props) {
+        PROPVARIANT pv;
+        PropVariantInit(&pv);
+        if (SUCCEEDED(props->GetValue(PKEY_DevFriendlyName, &pv)) && pv.vt == VT_LPWSTR) {
+            name = pv.pwszVal;
+        }
+        PropVariantClear(&pv);
+        props->Release();
+    }
+    return name;
+}
+
+static std::wstring GetDeviceId(IMMDevice* dev) {
+    LPWSTR id = nullptr;
+    std::wstring s;
+    if (SUCCEEDED(dev->GetId(&id)) && id) {
+        s = id;
+        CoTaskMemFree(id);
+    }
+    return s;
+}
+
+static bool IsBluetoothName(const std::wstring& name) {
+    std::wstring lower;
+    for (wchar_t c : name) lower += towlower(c);
+    const wchar_t* kws[] = {
+        L"蓝牙", L"bluetooth", L"a2dp",
+        L"耳机", L"headphone", L"headset",
+        L"立体声", L"stereo", L"hands-free",
+        L"hands free", L"sink", L"audio",
+        nullptr
+    };
+    for (int i = 0; kws[i]; i++) {
+        if (lower.find(kws[i]) != std::wstring::npos) return true;
+    }
+    return false;
+}
 
 AudioSessionManager::AudioSessionManager() {}
 
@@ -20,13 +61,13 @@ AudioSessionManager::~AudioSessionManager() {
 }
 
 bool AudioSessionManager::Init() {
-    // COM 已在主线程初始化
     return true;
 }
 
 bool AudioSessionManager::Start(HWND notifyWnd) {
     if (running_) return true;
     running_ = true;
+    notifyWnd_ = notifyWnd;
     if (th_.joinable()) th_.join();
     th_ = std::thread([this, notifyWnd]() { WatchThread(notifyWnd); });
     return true;
@@ -35,140 +76,193 @@ bool AudioSessionManager::Start(HWND notifyWnd) {
 void AudioSessionManager::Stop() {
     running_ = false;
     if (th_.joinable()) th_.join();
-    std::lock_guard<std::mutex> lk(mtx_);
-    if (simpleVol_) { simpleVol_->Release(); simpleVol_ = nullptr; }
-    if (a2dpSession_) { a2dpSession_->Release(); a2dpSession_ = nullptr; }
-    if (sessionEnum_) { sessionEnum_->Release(); sessionEnum_ = nullptr; }
-    if (sessionMgr_) { sessionMgr_->Release(); sessionMgr_ = nullptr; }
+    ReleaseStream();
     hasStream_ = false;
 }
 
-bool AudioSessionManager::RefreshSession() {
-    std::lock_guard<std::mutex> lk(mtx_);
-
-    // 释放旧引用
+void AudioSessionManager::ReleaseStream() {
     if (simpleVol_) { simpleVol_->Release(); simpleVol_ = nullptr; }
-    if (a2dpSession_) { a2dpSession_->Release(); a2dpSession_ = nullptr; }
-    if (sessionEnum_) { sessionEnum_->Release(); sessionEnum_ = nullptr; }
-    if (sessionMgr_) { sessionMgr_->Release(); sessionMgr_ = nullptr; }
+    if (session_) { session_->Release(); session_ = nullptr; }
+    currentEndpointId_.clear();
+    currentEndpointName_.clear();
+}
 
+bool AudioSessionManager::FindA2dpStream() {
     IMMDeviceEnumerator* devEnum = nullptr;
-    IMMDevice* dev = nullptr;
-    IAudioSessionManager2* mgr = nullptr;
-    IAudioSessionEnumerator* en = nullptr;
-    IPropertyStore* props = nullptr;
-    std::wstring devName;
+    IMMDeviceCollection* col = nullptr;
+    bool found = false;
 
     HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
         CLSCTX_ALL, IID_PPV_ARGS(&devEnum));
+    if (FAILED(hr)) return false;
+
+    hr = devEnum->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &col);
     if (FAILED(hr)) {
-        app::Log(L"[Audio] 创建设备枚举器失败: 0x%08X", hr);
-        goto fail;
+        devEnum->Release();
+        return false;
     }
 
-    hr = devEnum->GetDefaultAudioEndpoint(eRender, eConsole, &dev);
-    if (FAILED(hr)) {
-        app::Log(L"[Audio] 获取默认渲染端点失败: 0x%08X", hr);
-        goto fail;
-    }
+    UINT count = 0;
+    col->GetCount(&count);
 
-    // 获取设备名，便于诊断
-    if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &props)) && props) {
-        PROPVARIANT pv;
-        PropVariantInit(&pv);
-        if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &pv)) && pv.vt == VT_LPWSTR) {
-            devName = pv.pwszVal;
-        }
-        PropVariantClear(&pv);
-        props->Release();
-        props = nullptr;
-    }
-    app::Log(L"[Audio] 默认渲染设备: %s", devName.c_str());
-
-    hr = dev->Activate(__uuidof(IAudioSessionManager2),
-        CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&mgr));
-    if (FAILED(hr)) {
-        app::Log(L"[Audio] 激活 SessionManager2 失败: 0x%08X", hr);
-        goto fail;
-    }
-
-    hr = mgr->GetSessionEnumerator(&en);
-    if (FAILED(hr)) {
-        app::Log(L"[Audio] 获取会话枚举器失败: 0x%08X", hr);
-        goto fail;
-    }
-
-    sessionMgr_ = mgr;
-    sessionEnum_ = en;
-
-    {
-        int count = 0;
-        en->GetCount(&count);
-        app::Log(L"[Audio] 共 %d 个会话", count);
-        for (int i = 0; i < count; i++) {
-            IAudioSessionControl* ctrl = nullptr;
-            IAudioSessionControl2* ctrl2 = nullptr;
-            ISimpleAudioVolume* vol = nullptr;
-            DWORD pid = 0;
-            en->GetSession(i, &ctrl);
-            ctrl->QueryInterface(IID_PPV_ARGS(&ctrl2));
-            ctrl2->GetProcessId(&pid);
-            AudioSessionState st = AudioSessionStateInactive;
-            ctrl2->GetState(&st);
-            const wchar_t* stateStr = L"Unknown";
-            if (st == AudioSessionStateActive) stateStr = L"Active";
-            else if (st == AudioSessionStateInactive) stateStr = L"Inactive";
-            else if (st == AudioSessionStateExpired) stateStr = L"Expired";
-            app::Log(L"[Audio]   会话[%d] pid=%lu state=%s", i, pid, stateStr);
-
-            // A2DP 流通常由系统进程（svchost）提供，pid==0 表示系统会话
-            // 但很多情况下 Bluetooth 音频流可能由 audiodg.exe 托管
-            if (pid == 0 && st == AudioSessionStateActive) {
-                ctrl2->QueryInterface(IID_PPV_ARGS(&vol));
-                if (vol) {
-                    a2dpSession_ = ctrl2;
-                    simpleVol_ = vol;
-                    ctrl->Release();
-                    ctrl2->AddRef();
-                    hasStream_ = true;
-                    dev->Release();
-                    devEnum->Release();
-                    app::Log(L"[Audio] 已绑定 A2DP 系统音频会话");
-                    simpleVol_->SetMasterVolume(volume_, nullptr);
-                    return true;
+    // 检测端点数量变化
+    if ((int)count != lastEndpointCount_) {
+        app::Log(L"[Audio] 渲染端点变化: %d 个活跃", count);
+        // 打印所有端点名称和 ID，方便诊断
+        for (UINT j = 0; j < count; j++) {
+            IMMDevice* d = nullptr;
+            if (SUCCEEDED(col->Item(j, &d)) && d) {
+                std::wstring n = GetDeviceName(d);
+                std::wstring id = GetDeviceId(d);
+                app::Log(L"[Audio]   渲染[%d]: %s", j, n.c_str());
+                // ID 里通常包含设备类型信息
+                if (id.find(L"BTH") != std::wstring::npos ||
+                    id.find(L"bth") != std::wstring::npos ||
+                    id.find(L"Bluetooth") != std::wstring::npos) {
+                    app::Log(L"[Audio]     ID(含蓝牙关键字): %s", id.c_str());
                 }
+                d->Release();
             }
-            if (ctrl2) ctrl2->Release();
-            if (ctrl) ctrl->Release();
         }
+        lastEndpointCount_ = count;
     }
 
-fail:
-    hasStream_ = false;
-    if (dev) dev->Release();
-    if (devEnum) devEnum->Release();
-    return false;
+    std::wstring btId, btName;
+    ISimpleAudioVolume* btVol = nullptr;
+    IAudioSessionControl2* btSess = nullptr;
+
+    // 第一轮：找蓝牙端点的活跃会话
+    for (UINT i = 0; i < count && !found; i++) {
+        IMMDevice* dev = nullptr;
+        if (FAILED(col->Item(i, &dev)) || !dev) continue;
+        std::wstring name = GetDeviceName(dev);
+        if (!IsBluetoothName(name)) { dev->Release(); continue; }
+
+        std::wstring id = GetDeviceId(dev);
+
+        IAudioSessionManager2* mgr = nullptr;
+        hr = dev->Activate(__uuidof(IAudioSessionManager2),
+            CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&mgr));
+        if (FAILED(hr) || !mgr) { dev->Release(); continue; }
+
+        IAudioSessionEnumerator* en = nullptr;
+        if (SUCCEEDED(mgr->GetSessionEnumerator(&en)) && en) {
+            int sessCount = 0;
+            en->GetCount(&sessCount);
+            for (int j = 0; j < sessCount; j++) {
+                IAudioSessionControl* ctrl = nullptr;
+                IAudioSessionControl2* ctrl2 = nullptr;
+                en->GetSession(j, &ctrl);
+                if (ctrl && SUCCEEDED(ctrl->QueryInterface(IID_PPV_ARGS(&ctrl2))) && ctrl2) {
+                    AudioSessionState st = AudioSessionStateInactive;
+                    ctrl2->GetState(&st);
+                    if (st == AudioSessionStateActive) {
+                        ISimpleAudioVolume* vol = nullptr;
+                        if (SUCCEEDED(ctrl2->QueryInterface(IID_PPV_ARGS(&vol))) && vol) {
+                            if (lastEndpointCount_ != (int)count) {
+                                app::Log(L"[Audio] 发现蓝牙端点: %s (活跃)", name.c_str());
+                            }
+                            btId = id;
+                            btName = name;
+                            btVol = vol;
+                            btSess = ctrl2;
+                            ctrl2->AddRef();
+                            ctrl->Release();
+                            ctrl2->Release();
+                            en->Release();
+                            mgr->Release();
+                            dev->Release();
+                            found = true;
+                            goto found_exit;
+                        }
+                        if (vol) vol->Release();
+                    }
+                }
+                if (ctrl2) ctrl2->Release();
+                if (ctrl) ctrl->Release();
+            }
+            en->Release();
+        }
+        if (lastEndpointCount_ != (int)count) {
+            app::Log(L"[Audio] 发现蓝牙端点: %s (无活跃会话)", name.c_str());
+        }
+        mgr->Release();
+        dev->Release();
+    }
+found_exit:
+
+    col->Release();
+    devEnum->Release();
+
+    if (found) {
+        std::lock_guard<std::mutex> lk(mtx_);
+        ReleaseStream();
+        currentEndpointId_ = btId;
+        currentEndpointName_ = btName;
+        simpleVol_ = btVol;
+        session_ = btSess;
+        hasStream_ = true;
+        simpleVol_->SetMasterVolume(volume_, nullptr);
+    }
+
+    return found;
 }
 
 void AudioSessionManager::WatchThread(HWND wnd) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     app::Log(L"[Audio] 监听线程启动");
 
-    int logThrottle = 0;
+    int idleTick = 0;
     while (running_) {
-        bool ok = RefreshSession();
-        bool prev = hasStream_;
-        if (ok != prev && wnd) {
-            PostMessage(wnd, app::WM_AUDIO_STATE_CHANGED,
-                ok ? 1 : 0, 0);
+        bool wasActive = hasStream_;
+
+        if (wasActive) {
+            // 已绑定流：检查会话是否还活着
+            std::lock_guard<std::mutex> lk(mtx_);
+            AudioSessionState st = AudioSessionStateExpired;
+            if (session_ && SUCCEEDED(session_->GetState(&st))) {
+                if (st != AudioSessionStateActive) {
+                    app::Log(L"[Audio] 音频流已断开 (%s)",
+                        currentEndpointName_.c_str());
+                    ReleaseStream();
+                    hasStream_ = false;
+                }
+            } else {
+                app::Log(L"[Audio] 音频流会话失效");
+                ReleaseStream();
+                hasStream_ = false;
+            }
         }
-        // 每秒检测一次；未找到流时降低日志频率（每 5 秒一次）
-        for (int i = 0; i < 10 && running_; i++) {
+
+        if (!hasStream_) {
+            // 未绑定：查找新的 A2DP 流
+            FindA2dpStream();
+        }
+
+        bool nowActive = hasStream_;
+        if (wasActive != nowActive && wnd) {
+            PostMessage(wnd, app::WM_AUDIO_STATE_CHANGED,
+                nowActive ? 1 : 0, 0);
+            if (nowActive) {
+                std::lock_guard<std::mutex> lk(mtx_);
+                app::Log(L"[Audio] 已绑定音频流: %s", currentEndpointName_.c_str());
+            }
+        }
+
+        // 活跃时 1 秒检查一次，不活跃时 2 秒检查一次
+        int sleepMs = nowActive ? 1000 : 2000;
+        for (int i = 0; i < sleepMs / 100 && running_; i++) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
-        if (++logThrottle >= 5 && !ok) {
-            logThrottle = 0;
-            app::Log(L"[Audio] 仍在等待 A2DP 音频流...");
+
+        // 不活跃时每 20 秒打印一次等待日志（不刷屏）
+        if (!nowActive) {
+            if (++idleTick >= 10) {
+                idleTick = 0;
+                app::Log(L"[Audio] 等待 A2DP 音频流...");
+            }
+        } else {
+            idleTick = 0;
         }
     }
 
@@ -182,8 +276,7 @@ bool AudioSessionManager::SetVolume(float v) {
     volume_ = v;
     std::lock_guard<std::mutex> lk(mtx_);
     if (!simpleVol_) return false;
-    HRESULT hr = simpleVol_->SetMasterVolume(v, nullptr);
-    return SUCCEEDED(hr);
+    return SUCCEEDED(simpleVol_->SetMasterVolume(v, nullptr));
 }
 
 float AudioSessionManager::GetVolume() {
@@ -192,6 +285,11 @@ float AudioSessionManager::GetVolume() {
     float v = 0;
     if (SUCCEEDED(simpleVol_->GetMasterVolume(&v))) return v;
     return volume_;
+}
+
+std::wstring AudioSessionManager::GetEndpointName() {
+    std::lock_guard<std::mutex> lk(mtx_);
+    return currentEndpointName_;
 }
 
 } // namespace audio
