@@ -1,4 +1,4 @@
-// audio.cpp - WASAPI 音频播放器
+﻿// audio.cpp - WASAPI 音频播放器
 // 功能：接收 PCM 数据，用 WASAPI 渲染到默认音频端点
 #include "audio.h"
 #include <mmdeviceapi.h>
@@ -496,6 +496,125 @@ void BtVolumeControl::ListAllRenderDevices() {
 
     collection->Release();
     enumerator->Release();
+}
+
+// ===== 音频设备枚举与切换 =====
+
+static std::wstring GetDeviceId(IMMDevice* dev) {
+    if (!dev) return L"";
+    LPWSTR id = nullptr;
+    std::wstring result;
+    if (SUCCEEDED(dev->GetId(&id)) && id) {
+        result = id;
+        CoTaskMemFree(id);
+    }
+    return result;
+}
+
+static std::wstring GetDefaultRenderDeviceId() {
+    IMMDeviceEnumerator* en = nullptr;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
+        CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en)) || !en)
+        return L"";
+    IMMDevice* dev = nullptr;
+    std::wstring id;
+    if (SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, eConsole, &dev)) && dev) {
+        id = GetDeviceId(dev);
+        dev->Release();
+    }
+    en->Release();
+    return id;
+}
+
+std::vector<AudioDeviceInfo> EnumRenderDevices() {
+    std::vector<AudioDeviceInfo> result;
+    IMMDeviceEnumerator* en = nullptr;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
+        CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en)) || !en)
+        return result;
+
+    std::wstring defaultId = GetDefaultRenderDeviceId();
+
+    IMMDeviceCollection* col = nullptr;
+    if (FAILED(en->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &col)) || !col) {
+        en->Release();
+        return result;
+    }
+
+    UINT count = 0;
+    col->GetCount(&count);
+    for (UINT i = 0; i < count; i++) {
+        IMMDevice* dev = nullptr;
+        if (FAILED(col->Item(i, &dev))) continue;
+
+        AudioDeviceInfo info;
+        info.id = GetDeviceId(dev);
+        info.isDefault = (info.id == defaultId);
+
+        IPropertyStore* props = nullptr;
+        if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &props)) && props) {
+            PROPVARIANT pv;
+            PropVariantInit(&pv);
+            if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &pv)) && pv.vt == VT_LPWSTR)
+                info.name = pv.pwszVal;
+            PropVariantClear(&pv);
+            props->Release();
+        }
+        if (info.name.empty()) info.name = L"(未知设备)";
+        result.push_back(info);
+        dev->Release();
+    }
+    col->Release();
+    en->Release();
+    return result;
+}
+
+// IPolicyConfig - 切换默认音频设备
+typedef struct IPolicyConfigVistaVtbl {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void* This, REFIID riid, void** ppvObject);
+    ULONG (STDMETHODCALLTYPE *AddRef)(void* This);
+    ULONG (STDMETHODCALLTYPE *Release)(void* This);
+    void* GetMixFormat;
+    void* GetDeviceFormat;
+    void* SetDeviceFormat;
+    void* GetProcessingPeriod;
+    void* SetProcessingPeriod;
+    void* GetShareMode;
+    void* SetShareMode;
+    void* GetPropertyValue;
+    void* SetPropertyValue;
+    HRESULT (STDMETHODCALLTYPE *SetDefaultEndpoint)(void* This, LPCWSTR pwstrDeviceId, ERole erole);
+    void* SetEndpointVisibility;
+} IPolicyConfigVistaVtbl;
+typedef struct { IPolicyConfigVistaVtbl* lpVtbl; } IPolicyConfigVista;
+
+static const IID CLSID_PolicyConfigVistaClient =
+    { 0x294935ce, 0xf637, 0x4e7c, { 0xa4, 0x1b, 0xab, 0x25, 0x54, 0x60, 0xb8, 0x62 } };
+static const IID IID_IPolicyConfigVista =
+    { 0x568b9108, 0x44bf, 0x40b4, { 0x90, 0x06, 0x86, 0xaf, 0xe5, 0xb5, 0xa6, 0x20 } };
+
+bool SetDefaultRenderDevice(const std::wstring& deviceId) {
+    if (deviceId.empty()) return false;
+
+    IPolicyConfigVista* pConfig = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_PolicyConfigVistaClient, nullptr,
+        CLSCTX_ALL, IID_IPolicyConfigVista, (void**)&pConfig);
+    if (FAILED(hr) || !pConfig) {
+        app::Log(L"[Audio] 切换输出设备失败");
+        return false;
+    }
+
+    ERole roles[] = { eConsole, eMultimedia, eCommunications };
+    bool ok = true;
+    for (ERole role : roles) {
+        if (FAILED(pConfig->lpVtbl->SetDefaultEndpoint(pConfig, deviceId.c_str(), role)))
+            ok = false;
+    }
+    pConfig->lpVtbl->Release(pConfig);
+
+    if (ok) app::Log(L"[Audio] 已切换输出设备");
+    else app::Log(L"[Audio] 切换输出设备失败");
+    return ok;
 }
 
 } // namespace audio

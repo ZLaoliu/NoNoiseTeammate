@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 // bt_audio.h - 蓝牙音频连接（WinRT AudioPlaybackConnection）
 #include "app.h"
 #include <string>

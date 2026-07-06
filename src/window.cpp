@@ -1,4 +1,4 @@
-// window.cpp - 主窗口实现
+﻿// window.cpp - 主窗口实现
 #include "window.h"
 #include <commctrl.h>
 #include <shellscalingapi.h>
@@ -84,6 +84,9 @@ LRESULT MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case IDC_BTN_STOP:  OnStop(); return 0;
         case IDC_BTN_REFRESH: OnRefresh(); return 0;
         case IDC_BTN_CLEAR_LOG: OnClearLog(); return 0;
+        case IDC_AUDIO_OUTPUT_COMBO:
+            if (HIWORD(wp) == CBN_SELCHANGE) OnAudioOutputChanged((int)SendMessageW(hAudioOutputCombo_, CB_GETCURSEL, 0, 0));
+            return 0;
         }
         break;
     case WM_HSCROLL:
@@ -129,7 +132,19 @@ void MainWindow::OnCreate() {
         reinterpret_cast<HMENU>(IDC_VOLUME_VALUE),
         GetModuleHandleW(nullptr), nullptr);
 
-    int btnY = 315;
+    // 输出设备选择
+    CreateWindowExW(0, WC_STATICW, L"输出设备：",
+        WS_CHILD | WS_VISIBLE,
+        15, 310, 80, 20, hwnd_, nullptr,
+        GetModuleHandleW(nullptr), nullptr);
+
+    hAudioOutputCombo_ = CreateWindowExW(0, WC_COMBOBOXW, L"",
+        WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
+        95, 308, W - 110, 200, hwnd_,
+        reinterpret_cast<HMENU>(IDC_AUDIO_OUTPUT_COMBO),
+        GetModuleHandleW(nullptr), nullptr);
+
+    int btnY = 340;
     int btnW = (W - 30 - 20) / 3;
     hStart_ = CreateWindowExW(0, WC_BUTTONW, L"开启",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
@@ -151,26 +166,26 @@ void MainWindow::OnCreate() {
 
     hStatus_ = CreateWindowExW(0, WC_STATICW, L"就绪",
         WS_CHILD | WS_VISIBLE | SS_LEFT,
-        15, 360, W - 30, 22, hwnd_,
+        15, 385, W - 30, 22, hwnd_,
         reinterpret_cast<HMENU>(IDC_STATUSBAR),
         GetModuleHandleW(nullptr), nullptr);
 
     hLogLabel_ = CreateWindowExW(0, WC_STATICW, L"运行日志：",
         WS_CHILD | WS_VISIBLE,
-        15, 390, 80, 20, hwnd_,
+        15, 415, 80, 20, hwnd_,
         reinterpret_cast<HMENU>(IDC_LOG_LABEL),
         GetModuleHandleW(nullptr), nullptr);
 
     hClearLog_ = CreateWindowExW(0, WC_BUTTONW, L"清空",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-        W - 95, 388, 80, 22, hwnd_,
+        W - 95, 413, 80, 22, hwnd_,
         reinterpret_cast<HMENU>(IDC_BTN_CLEAR_LOG),
         GetModuleHandleW(nullptr), nullptr);
 
     hLogPanel_ = CreateWindowExW(WS_EX_CLIENTEDGE, WC_EDITW, L"",
         WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE |
         ES_READONLY | ES_AUTOVSCROLL,
-        15, 415, W - 30, 220, hwnd_,
+        15, 440, W - 30, 220, hwnd_,
         reinterpret_cast<HMENU>(IDC_LOG_PANEL),
         GetModuleHandleW(nullptr), nullptr);
 
@@ -182,7 +197,8 @@ void MainWindow::OnCreate() {
     }
 
     for (HWND h : {hList_, hVolLabel_, hSlider_, hVolValue_,
-                    hStart_, hStop_, hRefresh_, hStatus_, hLogLabel_, hClearLog_}) {
+                    hStart_, hStop_, hRefresh_, hStatus_, hLogLabel_, hClearLog_,
+                    hAudioOutputCombo_}) {
         SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(hFont_), TRUE);
     }
 
@@ -212,6 +228,8 @@ void MainWindow::OnCreate() {
         EnableWindow(hStart_, FALSE);
         EnableWindow(hRefresh_, FALSE);
     }
+
+    LoadAudioOutputDevices();
 }
 
 void MainWindow::OnDestroy() {
@@ -393,6 +411,29 @@ void MainWindow::OnLog(const std::wstring& msg) {
 
 void MainWindow::OnClearLog() {
     SetWindowTextW(hLogPanel_, L"");
+}
+
+void MainWindow::LoadAudioOutputDevices() {
+    audioDevices_ = audio::EnumRenderDevices();
+    SendMessageW(hAudioOutputCombo_, CB_RESETCONTENT, 0, 0);
+    int defaultSel = 0;
+    for (size_t i = 0; i < audioDevices_.size(); i++) {
+        std::wstring name = audioDevices_[i].name;
+        if (audioDevices_[i].isDefault) {
+            name += L" (默认)";
+            defaultSel = (int)i;
+        }
+        SendMessageW(hAudioOutputCombo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+    }
+    if (!audioDevices_.empty()) {
+        SendMessageW(hAudioOutputCombo_, CB_SETCURSEL, defaultSel, 0);
+    }
+}
+
+void MainWindow::OnAudioOutputChanged(int sel) {
+    if (sel < 0 || sel >= static_cast<int>(audioDevices_.size())) return;
+    audio::SetDefaultRenderDevice(audioDevices_[sel].id);
+    LoadAudioOutputDevices();
 }
 
 } // namespace win

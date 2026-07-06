@@ -1,4 +1,4 @@
-// bt_audio.cpp - 蓝牙音频连接（WinRT AudioPlaybackConnection）
+﻿// bt_audio.cpp - 蓝牙音频连接（WinRT AudioPlaybackConnection）
 #include "bt_audio.h"
 #include <roapi.h>
 #include <inspectable.h>
