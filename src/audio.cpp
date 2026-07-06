@@ -285,6 +285,10 @@ BtVolumeControl::~BtVolumeControl() {
 }
 
 void BtVolumeControl::Release() {
+    if (sessionVolume_) {
+        sessionVolume_->Release();
+        sessionVolume_ = nullptr;
+    }
     if (endpointVolume_) {
         endpointVolume_->Release();
         endpointVolume_ = nullptr;
@@ -298,6 +302,9 @@ void BtVolumeControl::Release() {
 bool BtVolumeControl::BindToDevice(const std::wstring& deviceName, const std::wstring& btAddr) {
     lastDeviceName_ = deviceName;
     lastBtAddr_ = btAddr;
+    Release();
+    // 先尝试会话音量，失败再找端点音量
+    if (FindSession()) return true;
     return FindEndpoint(deviceName, btAddr);
 }
 
@@ -306,6 +313,198 @@ void BtVolumeControl::Rebind() {
     if (!lastDeviceName_.empty() || !lastBtAddr_.empty()) {
         FindEndpoint(lastDeviceName_, lastBtAddr_);
     }
+}
+
+bool BtVolumeControl::FindSession() {
+    app::Log(L"[Audio] 尝试查找音频会话...");
+
+    IMMDeviceEnumerator* en = nullptr;
+    HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
+        CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en);
+    if (FAILED(hr) || !en) {
+        app::Log(L"[Audio] 创建枚举器失败: 0x%08X", (unsigned)hr);
+        return false;
+    }
+
+    IMMDevice* dev = nullptr;
+    hr = en->GetDefaultAudioEndpoint(eRender, eConsole, &dev);
+    if (FAILED(hr) || !dev) {
+        app::Log(L"[Audio] 获取默认设备失败: 0x%08X", (unsigned)hr);
+        en->Release();
+        return false;
+    }
+
+    // 尝试 IAudioSessionManager2
+    IAudioSessionManager2* mgr2 = nullptr;
+    hr = dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, (void**)&mgr2);
+    app::Log(L"[Audio] Activate IAudioSessionManager2: 0x%08X", (unsigned)hr);
+
+    if (SUCCEEDED(hr) && mgr2) {
+        IAudioSessionEnumerator* enumSessions = nullptr;
+        hr = mgr2->GetSessionEnumerator(&enumSessions);
+        app::Log(L"[Audio] GetSessionEnumerator: 0x%08X", (unsigned)hr);
+
+        if (SUCCEEDED(hr) && enumSessions) {
+            int count = 0;
+            enumSessions->GetCount(&count);
+            app::Log(L"[Audio] 发现 %d 个会话", count);
+
+            for (int i = 0; i < count; i++) {
+                IAudioSessionControl* ctrl = nullptr;
+                if (FAILED(enumSessions->GetSession(i, &ctrl)) || !ctrl) continue;
+
+                IAudioSessionControl2* ctrl2 = nullptr;
+                hr = ctrl->QueryInterface(__uuidof(IAudioSessionControl2), (void**)&ctrl2);
+                if (SUCCEEDED(hr) && ctrl2) {
+                    DWORD pid = 0;
+                    ctrl2->GetProcessId(&pid);
+
+                    LPWSTR displayName = nullptr;
+                    ctrl2->GetDisplayName(&displayName);
+
+                    AudioSessionState state = AudioSessionStateInactive;
+                    ctrl2->GetState(&state);
+
+                    app::Log(L"[Audio] 会话[%d]: pid=%d state=%d name=%ls",
+                        i, pid, state, displayName ? displayName : L"(null)");
+
+                    if (displayName) CoTaskMemFree(displayName);
+
+                    // 获取 ISimpleAudioVolume
+                    ISimpleAudioVolume* sav = nullptr;
+                    hr = ctrl2->QueryInterface(__uuidof(ISimpleAudioVolume), (void**)&sav);
+                    if (SUCCEEDED(hr) && sav) {
+                        // 如果是活动会话，绑定它
+                        if (state == AudioSessionStateActive) {
+                            sessionVolume_ = sav;
+                            app::Log(L"[Audio] 已绑定活动会话[%d]", i);
+                            ctrl2->Release();
+                            ctrl->Release();
+                            enumSessions->Release();
+                            mgr2->Release();
+                            dev->Release();
+                            en->Release();
+                            return true;
+                        }
+                        sav->Release();
+                    }
+                    ctrl2->Release();
+                }
+                ctrl->Release();
+            }
+            enumSessions->Release();
+        }
+        mgr2->Release();
+    }
+
+    // 尝试 IAudioSessionManager (旧接口)
+    IAudioSessionManager* mgr = nullptr;
+    hr = dev->Activate(__uuidof(IAudioSessionManager), CLSCTX_ALL, nullptr, (void**)&mgr);
+    app::Log(L"[Audio] Activate IAudioSessionManager: 0x%08X", (unsigned)hr);
+
+    if (SUCCEEDED(hr) && mgr) {
+        ISimpleAudioVolume* sav = nullptr;
+        hr = mgr->GetSimpleAudioVolume(nullptr, 0, &sav);
+        app::Log(L"[Audio] GetSimpleAudioVolume: 0x%08X", (unsigned)hr);
+
+        if (SUCCEEDED(hr) && sav) {
+            sessionVolume_ = sav;
+            app::Log(L"[Audio] 已绑定默认会话");
+            mgr->Release();
+            dev->Release();
+            en->Release();
+            return true;
+        }
+        mgr->Release();
+    }
+
+    dev->Release();
+    en->Release();
+    app::Log(L"[Audio] 会话音量绑定失败");
+    return false;
+}
+
+void BtVolumeControl::ListAllSessions() {
+    IMMDeviceEnumerator* en = nullptr;
+    HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
+        CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en);
+    if (FAILED(hr) || !en) {
+        app::Log(L"[Audio] 创建枚举器失败: 0x%08X", (unsigned)hr);
+        return;
+    }
+
+    IMMDevice* dev = nullptr;
+    hr = en->GetDefaultAudioEndpoint(eRender, eConsole, &dev);
+    if (FAILED(hr) || !dev) {
+        app::Log(L"[Audio] 获取默认设备失败: 0x%08X", (unsigned)hr);
+        en->Release();
+        return;
+    }
+
+    IAudioSessionManager2* mgr2 = nullptr;
+    hr = dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, (void**)&mgr2);
+    app::Log(L"[Audio] Activate IAudioSessionManager2: 0x%08X", (unsigned)hr);
+
+    if (SUCCEEDED(hr) && mgr2) {
+        IAudioSessionEnumerator* enumSessions = nullptr;
+        hr = mgr2->GetSessionEnumerator(&enumSessions);
+        app::Log(L"[Audio] GetSessionEnumerator: 0x%08X", (unsigned)hr);
+
+        if (SUCCEEDED(hr) && enumSessions) {
+            int count = 0;
+            enumSessions->GetCount(&count);
+            app::Log(L"[Audio] 发现 %d 个会话", count);
+
+            for (int i = 0; i < count; i++) {
+                IAudioSessionControl* ctrl = nullptr;
+                if (FAILED(enumSessions->GetSession(i, &ctrl)) || !ctrl) continue;
+
+                IAudioSessionControl2* ctrl2 = nullptr;
+                hr = ctrl->QueryInterface(__uuidof(IAudioSessionControl2), (void**)&ctrl2);
+                if (SUCCEEDED(hr) && ctrl2) {
+                    DWORD pid = 0;
+                    ctrl2->GetProcessId(&pid);
+
+                    LPWSTR displayName = nullptr;
+                    ctrl2->GetDisplayName(&displayName);
+
+                    AudioSessionState state = AudioSessionStateInactive;
+                    ctrl2->GetState(&state);
+
+                    float vol = 0;
+                    ISimpleAudioVolume* sav = nullptr;
+                    hr = ctrl2->QueryInterface(__uuidof(ISimpleAudioVolume), (void**)&sav);
+                    if (SUCCEEDED(hr) && sav) {
+                        sav->GetMasterVolume(&vol);
+                        sav->Release();
+                    }
+
+                    app::Log(L"[Audio] 会话[%d]: pid=%d state=%d vol=%.2f name=%ls",
+                        i, pid, state, vol, displayName ? displayName : L"(null)");
+
+                    if (displayName) CoTaskMemFree(displayName);
+                    ctrl2->Release();
+                }
+                ctrl->Release();
+            }
+            enumSessions->Release();
+        }
+        mgr2->Release();
+    } else {
+        IAudioSessionManager* mgr = nullptr;
+        hr = dev->Activate(__uuidof(IAudioSessionManager), CLSCTX_ALL, nullptr, (void**)&mgr);
+        app::Log(L"[Audio] Activate IAudioSessionManager: 0x%08X", (unsigned)hr);
+        if (SUCCEEDED(hr) && mgr) {
+            ISimpleAudioVolume* sav = nullptr;
+            hr = mgr->GetSimpleAudioVolume(nullptr, 0, &sav);
+            app::Log(L"[Audio] GetSimpleAudioVolume: 0x%08X", (unsigned)hr);
+            if (sav) sav->Release();
+            mgr->Release();
+        }
+    }
+
+    dev->Release();
+    en->Release();
 }
 
 bool BtVolumeControl::FindEndpoint(const std::wstring& deviceName, const std::wstring& btAddr) {
@@ -425,18 +624,32 @@ bool BtVolumeControl::FindEndpoint(const std::wstring& deviceName, const std::ws
 }
 
 bool BtVolumeControl::SetVolume(float v) {
-    if (!endpointVolume_) return false;
     if (v < 0) v = 0;
     if (v > 1) v = 1;
-    HRESULT hr = endpointVolume_->SetMasterVolumeLevelScalar(v, nullptr);
-    return SUCCEEDED(hr);
+    if (sessionVolume_) {
+        HRESULT hr = sessionVolume_->SetMasterVolume(v, nullptr);
+        app::Log(L"[Audio] 会话音量设置: %.2f hr=0x%08X", v, (unsigned)hr);
+        return SUCCEEDED(hr);
+    }
+    if (endpointVolume_) {
+        HRESULT hr = endpointVolume_->SetMasterVolumeLevelScalar(v, nullptr);
+        return SUCCEEDED(hr);
+    }
+    return false;
 }
 
 float BtVolumeControl::GetVolume() {
-    if (!endpointVolume_) return 0;
-    float v = 0;
-    endpointVolume_->GetMasterVolumeLevelScalar(&v);
-    return v;
+    if (sessionVolume_) {
+        float v = 0;
+        sessionVolume_->GetMasterVolume(&v);
+        return v;
+    }
+    if (endpointVolume_) {
+        float v = 0;
+        endpointVolume_->GetMasterVolumeLevelScalar(&v);
+        return v;
+    }
+    return 0;
 }
 
 void BtVolumeControl::ListAllRenderDevices() {

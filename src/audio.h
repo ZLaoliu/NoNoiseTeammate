@@ -6,6 +6,7 @@
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <endpointvolume.h>
+#include <audiopolicy.h>
 #include <string>
 #include <thread>
 #include <mutex>
@@ -71,7 +72,7 @@ public:
     float GetVolume();
 
     // 是否已绑定
-    bool IsBound() const { return endpointVolume_ != nullptr; }
+    bool IsBound() const { return endpointVolume_ != nullptr || sessionVolume_ != nullptr; }
 
     // 重新绑定（设备可能变化）
     void Rebind();
@@ -82,11 +83,16 @@ public:
     // 调试：列出所有音频渲染设备
     static void ListAllRenderDevices();
 
+    // 调试：列出所有音频会话
+    static void ListAllSessions();
+
 private:
     bool FindEndpoint(const std::wstring& deviceName, const std::wstring& btAddr);
+    bool FindSession();
 
     IMMDeviceEnumerator* enumerator_ = nullptr;
     IAudioEndpointVolume* endpointVolume_ = nullptr;
+    ISimpleAudioVolume* sessionVolume_ = nullptr;
     std::wstring lastDeviceName_;
     std::wstring lastBtAddr_;
 };

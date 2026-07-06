@@ -387,9 +387,9 @@ void MainWindow::OnLog(const std::wstring& msg) {
             const auto& dev = devices_[sel];
             // 延迟绑定，等系统创建音频设备
             std::thread([this, name = dev.name, addr = dev.btAddr]() {
-                // 3秒后列出所有音频设备（调试用）
                 Sleep(3000);
                 audio::BtVolumeControl::ListAllRenderDevices();
+                audio::BtVolumeControl::ListAllSessions();
 
                 for (int i = 0; i < 30; i++) {
                     Sleep(1000);
