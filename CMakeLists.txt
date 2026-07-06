@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(NoNoiseTeammate VERSION 1.0.0 LANGUAGES CXX)
+project(NoNoiseTeammate VERSION 1.0.0 LANGUAGES C CXX)
 
 # ============ 全局构建选项 ============
 # 目标：单文件 exe，无运行时依赖，体量小，内存占用低
@@ -38,11 +38,14 @@ add_executable(NoNoiseTeammate WIN32
     src/audio.cpp
     src/window.h
     src/window.cpp
+    src/bt_audio.h
+    src/bt_audio.cpp
 )
 
 target_link_libraries(NoNoiseTeammate PRIVATE
     bthprops    # 蓝牙 API
     bluetoothapis
+    setupapi    # SetupDi API
     ole32       # COM / WASAPI
     oleaut32
     avrt        # 多媒体
@@ -55,8 +58,7 @@ target_link_libraries(NoNoiseTeammate PRIVATE
     advapi32
     uuid
     ksuser
-    mfplat
-    mfuuid
+    runtimeobject  # WinRT / RoInitialize
 )
 
 # 输出到 dist 目录

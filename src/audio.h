@@ -1,57 +1,94 @@
 #pragma once
-// audio.h - WASAPI 独立音量控制（手机 A2DP 音频流）
-// 枚举所有渲染端点，定位蓝牙 A2DP 流并独立调节音量
+// audio.h - 音频播放管理
+// 功能：接收 A2DP 解码后的 PCM 数据，用 WASAPI 播放
 #include "app.h"
+#include <windows.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <endpointvolume.h>
-#include <audiopolicy.h>
-#include <atomic>
+#include <string>
 #include <thread>
 #include <mutex>
-#include <string>
+#include <atomic>
 #include <vector>
 
 namespace audio {
 
-// 音频会话管理器
-class AudioSessionManager {
+class AudioPlayer {
 public:
-    AudioSessionManager();
-    ~AudioSessionManager();
-
-    AudioSessionManager(const AudioSessionManager&) = delete;
-    AudioSessionManager& operator=(const AudioSessionManager&) = delete;
+    AudioPlayer();
+    ~AudioPlayer();
 
     bool Init();
-    bool Start(HWND notifyWnd);
+    void Start();
     void Stop();
 
+    bool IsPlaying() const { return playing_; }
     bool SetVolume(float v);
-    float GetVolume();
-    bool HasStream() const { return hasStream_; }
-    std::wstring GetEndpointName();
+    float GetVolume() { return volume_; }
+
+    // 喂入 PCM 数据（16-bit 有符号）
+    void FeedPcm(const short* pcm, int frames, int sampleRate, int channels);
 
 private:
-    void WatchThread(HWND wnd);
-    bool FindA2dpStream();  // 查找 A2DP 音频流
-    void ReleaseStream();
+    void RenderThread();
+    bool OpenDevice(int sampleRate, int channels);
+    void CloseDevice();
 
-    std::thread th_;
+    std::thread renderTh_;
     std::atomic<bool> running_{false};
-    std::atomic<bool> hasStream_{false};
+    std::atomic<bool> playing_{false};
+
     std::mutex mtx_;
+    std::vector<short> buffer_;
+    size_t bufWritePos_ = 0;
+    size_t bufReadPos_ = 0;
+
     float volume_ = 1.0f;
-    HWND notifyWnd_ = nullptr;
+    int sampleRate_ = 44100;
+    int channels_ = 2;
 
-    // 当前绑定的会话
-    ISimpleAudioVolume* simpleVol_ = nullptr;
-    IAudioSessionControl2* session_ = nullptr;
-    std::wstring currentEndpointId_;
-    std::wstring currentEndpointName_;
+    IAudioClient* audioClient_ = nullptr;
+    IAudioRenderClient* renderClient_ = nullptr;
+    UINT32 bufferFrames_ = 0;
+    HANDLE event_ = nullptr;
+};
 
-    // 端点计数（用于检测变化）
-    int lastEndpointCount_ = -1;
+// 蓝牙 A2DP 设备音量控制
+// 通过 WASAPI IAudioEndpointVolume 控制蓝牙音频渲染端点的主音量
+class BtVolumeControl {
+public:
+    BtVolumeControl();
+    ~BtVolumeControl();
+
+    // 根据蓝牙设备名称/地址查找并绑定到对应的音频渲染端点
+    bool BindToDevice(const std::wstring& deviceName, const std::wstring& btAddr);
+
+    // 设置音量 (0.0 - 1.0)
+    bool SetVolume(float v);
+
+    // 获取当前音量
+    float GetVolume();
+
+    // 是否已绑定
+    bool IsBound() const { return endpointVolume_ != nullptr; }
+
+    // 重新绑定（设备可能变化）
+    void Rebind();
+
+    // 释放资源
+    void Release();
+
+    // 调试：列出所有音频渲染设备
+    static void ListAllRenderDevices();
+
+private:
+    bool FindEndpoint(const std::wstring& deviceName, const std::wstring& btAddr);
+
+    IMMDeviceEnumerator* enumerator_ = nullptr;
+    IAudioEndpointVolume* endpointVolume_ = nullptr;
+    std::wstring lastDeviceName_;
+    std::wstring lastBtAddr_;
 };
 
 } // namespace audio

@@ -1,9 +1,10 @@
 #pragma once
 // window.h - 主窗口实现
 #include "app.h"
-#include "bluetooth.h"
 #include "audio.h"
+#include "bt_audio.h"
 #include <commctrl.h>
+#include <vector>
 
 namespace win {
 
@@ -16,11 +17,9 @@ public:
     void Show(int cmdShow);
     int MessageLoop();
 
-    // 窗口过程回调
     LRESULT WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
 private:
-    // 控件 ID
     enum : int {
         IDC_DEVICE_LIST = 1001,
         IDC_VOLUME_LABEL,
@@ -37,10 +36,6 @@ private:
 
     void OnCreate();
     void OnDestroy();
-    void OnDeviceFound(app::BluetoothDevice* d);
-    void OnScanDone();
-    void OnConnChanged(UINT state, const std::wstring& addr);
-    void OnAudioStateChanged(UINT active);
     void OnStart();
     void OnStop();
     void OnRefresh();
@@ -51,6 +46,7 @@ private:
     void UpdateStatus(const std::wstring& text);
     void UpdateButtons();
     void AppendLog(const std::wstring& msg);
+    void RefreshDevices();
 
     HWND hwnd_ = nullptr;
     HWND hList_ = nullptr;
@@ -65,12 +61,13 @@ private:
     HWND hLogPanel_ = nullptr;
     HWND hClearLog_ = nullptr;
 
-    bt::BluetoothManager btMgr_;
-    audio::AudioSessionManager audioMgr_;
+    audio::AudioPlayer audioPlayer_;
+    audio::BtVolumeControl btVolume_;
+    bt_audio::BtAudioConnection btAudio_;
 
-    std::vector<app::BluetoothDevice> devices_;
-    std::wstring connectedAddr_;
+    std::vector<bt_audio::BtAudioDevice> devices_;
     bool connecting_ = false;
+    bool refreshing_ = false;
 
     HFONT hFont_ = nullptr;
 };

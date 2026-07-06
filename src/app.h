@@ -41,10 +41,13 @@ void SetLogCallback(LogCallback cb);
 struct BluetoothDevice {
     std::wstring name;
     std::wstring address;       // 形如 "AA:BB:CC:DD:EE:FF"
+    std::wstring devicePath;    // 设备接口路径
     uint64_t addressU64 = 0;    // BTH_ADDR 数值
     bool connected = false;
     bool a2dpSupported = false;
 };
+
+using DeviceList = std::vector<BluetoothDevice>;
 
 // 工具函数
 std::wstring AddressToString(uint64_t addr);

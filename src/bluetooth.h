@@ -1,67 +1,60 @@
 #pragma once
-// bluetooth.h - 蓝牙 A2DP 设备扫描与连接管理
+// bluetooth.h - 蓝牙设备枚举与连接
+// 使用 SetupDi API 枚举设备（避免 MinGW 蓝牙头文件结构体问题）
+// 使用 WASAPI MMDevice 激活方式启用/禁用蓝牙音频
 #include "app.h"
+#include <windows.h>
+#include <string>
+#include <vector>
+#include <mutex>
 #include <thread>
 #include <atomic>
-#include <mutex>
 
 namespace bt {
 
 // 连接状态
 enum class ConnState {
-    Disconnected,
-    Connecting,
-    Connected,
-    Disconnecting,
-    Failed,
+    Disconnected = 0,
+    Connecting = 1,
+    Connected = 2,
+    Failed = 3,
+    Disconnecting = 4,
 };
 
-// 蓝牙管理器
 class BluetoothManager {
 public:
-    using DeviceList = std::vector<app::BluetoothDevice>;
-    using StateCallback = std::function<void(ConnState, const std::wstring&)>;
-
     BluetoothManager();
     ~BluetoothManager();
 
-    BluetoothManager(const BluetoothManager&) = delete;
-    BluetoothManager& operator=(const BluetoothManager&) = delete;
+    bool Init();
+    bool IsAvailable() const { return available_; }
 
-    // 是否拥有可用的蓝牙无线电
-    bool IsAvailable();
-
-    // 同步扫描附近蓝牙设备（阻塞调用），结果通过 found 回调逐个返回
-    // 返回是否成功开始扫描
+    // 扫描已配对设备
     bool StartScan(HWND notifyWnd);
+    bool IsScanning() const { return scanning_; }
+    app::DeviceList GetDevices();
 
-    // 通知系统接受 A2DP 连接（启用音频流）
-    bool EnableAudioSink();
-
-    // 连接指定地址的设备（发起 A2DP/AVRCP 连接）
-    bool Connect(const std::wstring& address);
-
-    // 断开当前已连接设备
+    // 连接/断开
+    bool Connect(const std::wstring& deviceInstanceId);
     bool Disconnect();
 
-    // 获取最近一次扫描的设备列表（线程安全）
-    DeviceList GetDevices();
-
-    // 当前连接状态
     ConnState GetState() const { return state_; }
-    bool IsScanning() const { return scanning_; }
-    std::wstring GetConnectedAddress() const;
+    std::wstring GetConnectedId() const { return connectedId_; }
 
 private:
     void ScanThread(HWND wnd);
-    void SetState(ConnState s, const std::wstring& addr = L"");
+    void SetState(ConnState s, const std::wstring& id = L"");
+    void DiagnoseAudioProfiles();
 
-    std::thread scanTh_;
+    bool available_ = false;
     std::atomic<bool> scanning_{false};
-    std::atomic<ConnState> state_{ConnState::Disconnected};
+    std::thread scanTh_;
     std::mutex mtx_;
-    DeviceList devices_;
-    std::wstring connectedAddr_;
+    app::DeviceList devices_;
+
+    ConnState state_ = ConnState::Disconnected;
+    std::wstring connectedId_;  // 已连接设备的实例路径
+    std::wstring connectedName_;
 };
 
 } // namespace bt

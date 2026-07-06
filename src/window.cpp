@@ -1,3 +1,4 @@
+// window.cpp - 主窗口实现
 #include "window.h"
 #include <commctrl.h>
 #include <shellscalingapi.h>
@@ -34,12 +35,10 @@ bool MainWindow::Create() {
     wc.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
     RegisterClassExW(&wc);
 
-    // 创建字体
     hFont_ = CreateFontW(15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, FF_DONTCARE, L"Microsoft YaHei UI");
 
-    // 计算窗口位置（屏幕居中）
     int sw = GetSystemMetrics(SM_CXSCREEN);
     int sh = GetSystemMetrics(SM_CYSCREEN);
     int x = (sw - app::kWindowWidth) / 2;
@@ -93,20 +92,6 @@ LRESULT MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             OnVolumeChanged(pos);
         }
         return 0;
-    case app::WM_BT_DEVICE_FOUND:
-        OnDeviceFound(reinterpret_cast<app::BluetoothDevice*>(lp));
-        return 0;
-    case app::WM_BT_SCAN_DONE:
-        OnScanDone();
-        return 0;
-    case app::WM_BT_CONN_CHANGED:
-        OnConnChanged(static_cast<UINT>(wp),
-            reinterpret_cast<const wchar_t*>(lp) ?
-            std::wstring(reinterpret_cast<const wchar_t*>(lp)) : L"");
-        return 0;
-    case app::WM_AUDIO_STATE_CHANGED:
-        OnAudioStateChanged(static_cast<UINT>(wp));
-        return 0;
     case app::WM_APP_LOG:
         OnLog(*reinterpret_cast<std::wstring*>(lp));
         delete reinterpret_cast<std::wstring*>(lp);
@@ -117,20 +102,18 @@ LRESULT MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 void MainWindow::OnCreate() {
     const int W = app::kWindowWidth;
-    // 创建设备列表
+
     hList_ = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTBOXW, L"",
         WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY | LBS_HASSTRINGS,
         15, 15, W - 30, 220, hwnd_, reinterpret_cast<HMENU>(IDC_DEVICE_LIST),
         GetModuleHandleW(nullptr), nullptr);
 
-    // 音量标签
     hVolLabel_ = CreateWindowExW(0, WC_STATICW, L"手机音频音量：",
         WS_CHILD | WS_VISIBLE,
         15, 245, 120, 20, hwnd_,
         reinterpret_cast<HMENU>(IDC_VOLUME_LABEL),
         GetModuleHandleW(nullptr), nullptr);
 
-    // 音量滑块
     hSlider_ = CreateWindowExW(0, TRACKBAR_CLASSW, L"",
         WS_CHILD | WS_VISIBLE | TBS_HORZ | TBS_AUTOTICKS | TBS_TOOLTIPS,
         15, 270, W - 105, 30, hwnd_,
@@ -140,14 +123,12 @@ void MainWindow::OnCreate() {
     SendMessageW(hSlider_, TBM_SETPOS, TRUE, 100);
     SendMessageW(hSlider_, TBM_SETTICFREQ, 10, 0);
 
-    // 音量数值
     hVolValue_ = CreateWindowExW(0, WC_STATICW, L"100%",
         WS_CHILD | WS_VISIBLE | SS_RIGHT,
         W - 80, 275, 65, 20, hwnd_,
         reinterpret_cast<HMENU>(IDC_VOLUME_VALUE),
         GetModuleHandleW(nullptr), nullptr);
 
-    // 按钮
     int btnY = 315;
     int btnW = (W - 30 - 20) / 3;
     hStart_ = CreateWindowExW(0, WC_BUTTONW, L"开启",
@@ -168,14 +149,12 @@ void MainWindow::OnCreate() {
         reinterpret_cast<HMENU>(IDC_BTN_REFRESH),
         GetModuleHandleW(nullptr), nullptr);
 
-    // 状态栏
     hStatus_ = CreateWindowExW(0, WC_STATICW, L"就绪",
         WS_CHILD | WS_VISIBLE | SS_LEFT,
         15, 360, W - 30, 22, hwnd_,
         reinterpret_cast<HMENU>(IDC_STATUSBAR),
         GetModuleHandleW(nullptr), nullptr);
 
-    // 日志标签和清空按钮
     hLogLabel_ = CreateWindowExW(0, WC_STATICW, L"运行日志：",
         WS_CHILD | WS_VISIBLE,
         15, 390, 80, 20, hwnd_,
@@ -188,7 +167,6 @@ void MainWindow::OnCreate() {
         reinterpret_cast<HMENU>(IDC_BTN_CLEAR_LOG),
         GetModuleHandleW(nullptr), nullptr);
 
-    // 日志面板（只读多行编辑框）
     hLogPanel_ = CreateWindowExW(WS_EX_CLIENTEDGE, WC_EDITW, L"",
         WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE |
         ES_READONLY | ES_AUTOVSCROLL,
@@ -196,7 +174,6 @@ void MainWindow::OnCreate() {
         reinterpret_cast<HMENU>(IDC_LOG_PANEL),
         GetModuleHandleW(nullptr), nullptr);
 
-    // 使用等宽字体显示日志
     HFONT hMono = CreateFontW(13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, FF_DONTCARE, L"Consolas");
@@ -204,16 +181,13 @@ void MainWindow::OnCreate() {
         SendMessageW(hLogPanel_, WM_SETFONT, reinterpret_cast<WPARAM>(hMono), TRUE);
     }
 
-    // 应用字体
     for (HWND h : {hList_, hVolLabel_, hSlider_, hVolValue_,
                     hStart_, hStop_, hRefresh_, hStatus_, hLogLabel_, hClearLog_}) {
         SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(hFont_), TRUE);
     }
 
-    // 设置日志回调：将日志通过 PostMessage 转发到主窗口（线程安全）
     app::SetLogCallback([this](const std::wstring& msg) {
         if (hwnd_) {
-            // 复制到堆，PostMessage 异步发送
             auto* p = new std::wstring(msg);
             if (!PostMessage(hwnd_, app::WM_APP_LOG, 0,
                 reinterpret_cast<LPARAM>(p))) {
@@ -222,127 +196,111 @@ void MainWindow::OnCreate() {
         }
     });
 
-    // 初始化音频管理器
-    audioMgr_.Init();
-    audioMgr_.Start(hwnd_);
+    // 初始化音频播放器（用于后续音量控制或备用方案）
+    audioPlayer_.Init();
+    audioPlayer_.Start();
 
-    // 自动扫描
-    if (!btMgr_.IsAvailable()) {
-        AppendLog(L"[!] 未检测到蓝牙适配器");
-        UpdateStatus(L"未检测到蓝牙适配器");
+    // 初始化 BtAudioConnection 并自动扫描
+    AppendLog(L"[*] 正在初始化蓝牙音频...");
+    if (btAudio_.Init()) {
+        AppendLog(L"[*] 初始化成功，正在扫描设备...");
+        UpdateStatus(L"正在扫描设备...");
+        RefreshDevices();
     } else {
-        AppendLog(L"[*] 蓝牙适配器就绪，开始扫描已配对设备...");
-        UpdateStatus(L"正在扫描已配对设备...");
-        btMgr_.StartScan(hwnd_);
+        AppendLog(L"[!] 蓝牙音频初始化失败");
+        UpdateStatus(L"初始化失败");
+        EnableWindow(hStart_, FALSE);
+        EnableWindow(hRefresh_, FALSE);
     }
-    UpdateButtons();
 }
 
 void MainWindow::OnDestroy() {
     app::SetLogCallback(nullptr);
-    audioMgr_.Stop();
-    btMgr_.Disconnect();
+    btAudio_.Disconnect();
+    audioPlayer_.Stop();
 }
 
-void MainWindow::OnDeviceFound(app::BluetoothDevice* d) {
-    if (!d) return;
-    // 添加到本地列表（去重）
-    bool exists = false;
-    for (auto& dev : devices_) {
-        if (dev.addressU64 == d->addressU64) {
-            dev = *d;
-            exists = true;
-            break;
-        }
-    }
-    if (!exists) devices_.push_back(*d);
-    UpdateDeviceList();
-    delete d;
-}
-
-void MainWindow::OnScanDone() {
-    // 用蓝牙管理器返回的完整列表覆盖
-    devices_ = btMgr_.GetDevices();
-    UpdateDeviceList();
-    UpdateStatus(L"扫描完成，共 " + std::to_wstring(devices_.size()) + L" 个已配对设备");
+void MainWindow::RefreshDevices() {
+    refreshing_ = true;
     UpdateButtons();
-}
 
-void MainWindow::OnConnChanged(UINT state, const std::wstring& addr) {
-    connecting_ = false;
-    switch (state) {
-    case 1: // 已连接
-        connectedAddr_ = addr;
-        UpdateStatus(L"蓝牙已连接，请在手机选择音频输出到电脑");
-        AppendLog(L"[BT] 蓝牙连接成功，请在手机端选择媒体音频输出到电脑");
-        break;
-    case 2: // 已断开
-        connectedAddr_.clear();
-        UpdateStatus(L"已断开");
-        AppendLog(L"[BT] 蓝牙已断开");
-        break;
-    case 3: // 失败
-        connectedAddr_.clear();
-        UpdateStatus(L"连接失败，请查看日志详情");
-        AppendLog(L"[BT] 连接失败");
-        break;
-    }
+    devices_ = btAudio_.EnumerateDevices();
+    UpdateDeviceList();
+
+    refreshing_ = false;
+    UpdateStatus(L"扫描完成，共 " + std::to_wstring(devices_.size()) + L" 个设备");
+    AppendLog(L"[*] 扫描完成，发现 " + std::to_wstring(devices_.size()) + L" 个设备");
     UpdateButtons();
-}
-
-void MainWindow::OnAudioStateChanged(UINT active) {
-    if (active) {
-        std::wstring name = audioMgr_.GetEndpointName();
-        if (name.empty()) name = L"未知设备";
-        UpdateStatus(L"已连接音频流: " + name);
-        AppendLog(L"[Audio] 音频流已建立: " + name);
-    } else {
-        UpdateStatus(L"等待音频流...");
-        AppendLog(L"[Audio] 音频流已断开");
-    }
 }
 
 void MainWindow::OnStart() {
+    if (connecting_ || btAudio_.IsConnected()) return;
+
     int sel = static_cast<int>(SendMessageW(hList_, LB_GETCURSEL, 0, 0));
     if (sel < 0 || sel >= static_cast<int>(devices_.size())) {
         MessageBoxW(hwnd_, L"请先在列表中选择一个设备", app::kAppTitle, MB_OK | MB_ICONINFORMATION);
         return;
     }
+
     const auto& dev = devices_[sel];
+    AppendLog(L"[*] 选中设备: " + dev.name + L" [" + dev.btAddr + L"]");
+
     connecting_ = true;
-    UpdateStatus(L"正在连接 " + dev.name + L" ...");
+    UpdateStatus(L"正在连接...");
     UpdateButtons();
 
-    // 在后台线程执行连接
-    std::thread([this, addr = dev.address]() {
-        bool ok = btMgr_.Connect(addr);
-        PostMessage(hwnd_, app::WM_BT_CONN_CHANGED,
-            ok ? 1 : 3, reinterpret_cast<LPARAM>(addr.c_str()));
+    bool ok = btAudio_.Connect(dev.id);
+    if (!ok) {
+        connecting_ = false;
+        AppendLog(L"[!] 连接启动失败");
+        UpdateStatus(L"连接失败");
+        UpdateButtons();
+        return;
+    }
+
+    // 轮询连接状态（简单处理，后续可改为事件）
+    std::thread([this, devName = dev.name]() {
+        for (int i = 0; i < 600; i++) { // 最多等60秒
+            if (btAudio_.IsConnected()) {
+                PostMessageW(hwnd_, WM_USER + 200, 0, 0);
+                return;
+            }
+            Sleep(100);
+        }
+        PostMessageW(hwnd_, WM_USER + 201, 0, 0);
     }).detach();
 }
 
 void MainWindow::OnStop() {
-    btMgr_.Disconnect();
-    connectedAddr_.clear();
+    btAudio_.Disconnect();
+    btVolume_.Release();
+    connecting_ = false;
     UpdateStatus(L"已停止");
+    AppendLog(L"[*] 已停止");
     UpdateButtons();
-}
-
-void MainWindow::OnRefresh() {
-    if (btMgr_.IsScanning()) return;
-    SendMessageW(hList_, LB_RESETCONTENT, 0, 0);
-    devices_.clear();
-    AppendLog(L"[*] 开始重新扫描...");
-    UpdateStatus(L"正在扫描...");
-    UpdateButtons();
-    btMgr_.StartScan(hwnd_);
 }
 
 void MainWindow::OnVolumeChanged(int pos) {
     wchar_t buf[16];
     swprintf(buf, 16, L"%d%%", pos);
     SetWindowTextW(hVolValue_, buf);
-    audioMgr_.SetVolume(pos / 100.0f);
+
+    // 优先控制蓝牙设备音量
+    if (btVolume_.IsBound()) {
+        btVolume_.SetVolume(pos / 100.0f);
+    } else {
+        // 未绑定蓝牙设备时，控制播放器音量（备用）
+        audioPlayer_.SetVolume(pos / 100.0f);
+    }
+}
+
+void MainWindow::OnRefresh() {
+    if (refreshing_ || connecting_ || btAudio_.IsConnected()) return;
+    SendMessageW(hList_, LB_RESETCONTENT, 0, 0);
+    devices_.clear();
+    UpdateStatus(L"正在扫描...");
+    AppendLog(L"[*] 正在扫描设备...");
+    RefreshDevices();
 }
 
 void MainWindow::UpdateDeviceList() {
@@ -350,9 +308,7 @@ void MainWindow::UpdateDeviceList() {
     for (const auto& d : devices_) {
         std::wstring text = d.name;
         if (text.empty()) text = L"(未知设备)";
-        text += L"  [" + d.address + L"]";
-        if (d.connected) text += L" ✓";
-        if (d.a2dpSupported) text += L" (A2DP)";
+        if (!d.btAddr.empty()) text += L"  [" + d.btAddr + L"]";
         SendMessageW(hList_, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
     }
 }
@@ -362,47 +318,77 @@ void MainWindow::UpdateStatus(const std::wstring& text) {
 }
 
 void MainWindow::UpdateButtons() {
-    bool busy = connecting_ || btMgr_.IsScanning();
-    bool connected = !connectedAddr_.empty();
-    // 开启：空闲且未连接时可用
-    BOOL enableStart = !busy && !connected;
-    // 停止：已连接时可用
-    BOOL enableStop = !connecting_ && connected;
-    // 刷新：扫描中禁用，连接中也禁用（避免干扰）
-    BOOL enableRefresh = !busy && !connected && btMgr_.IsAvailable();
+    bool busy = refreshing_ || connecting_;
+    bool active = btAudio_.IsConnected();
+    BOOL enableStart = !busy && !active && !devices_.empty();
+    BOOL enableStop = !refreshing_ && (active || connecting_);
+    BOOL enableRefresh = !busy && !active && !connecting_;
     EnableWindow(hStart_, enableStart);
     EnableWindow(hStop_, enableStop);
     EnableWindow(hRefresh_, enableRefresh);
 }
 
 void MainWindow::AppendLog(const std::wstring& msg) {
-    // 加时间戳
     SYSTEMTIME st;
     GetLocalTime(&st);
     wchar_t ts[16];
     swprintf(ts, 16, L"%02d:%02d:%02d ", st.wHour, st.wMinute, st.wSecond);
     std::wstring line = ts + msg + L"\r\n";
 
-    // 追加到日志面板
     int len = GetWindowTextLengthW(hLogPanel_);
     SendMessageW(hLogPanel_, EM_SETSEL, len, len);
     SendMessageW(hLogPanel_, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(line.c_str()));
 
-    // 限制日志长度（保留最后 32KB）
+    // 限制日志长度
     if (len > 32768) {
-        wchar_t* buf = new wchar_t[len + 1];
-        GetWindowTextW(hLogPanel_, buf, len + 1);
-        std::wstring s(buf);
-        delete[] buf;
-        if (s.size() > 16384) {
-            s = s.substr(s.size() - 16384);
-            SetWindowTextW(hLogPanel_, s.c_str());
+        int newLen = GetWindowTextLengthW(hLogPanel_);
+        if (newLen > 16384) {
+            std::wstring s;
+            s.resize(newLen + 1);
+            GetWindowTextW(hLogPanel_, &s[0], newLen + 1);
+            s.resize(wcslen(s.c_str()));
+            if (s.size() > 8192) {
+                s = s.substr(s.size() - 8192);
+                SetWindowTextW(hLogPanel_, s.c_str());
+            }
         }
     }
 }
 
 void MainWindow::OnLog(const std::wstring& msg) {
     AppendLog(msg);
+    // 检测连接状态变化
+    if (msg.find(L"连接成功") != std::wstring::npos) {
+        connecting_ = false;
+        UpdateStatus(L"已连接 - 音频播放中");
+        UpdateButtons();
+
+        // 绑定音量控制（延迟一会，等音频设备就绪）
+        int sel = static_cast<int>(SendMessageW(hList_, LB_GETCURSEL, 0, 0));
+        if (sel >= 0 && sel < static_cast<int>(devices_.size())) {
+            const auto& dev = devices_[sel];
+            // 延迟绑定，等系统创建音频设备
+            std::thread([this, name = dev.name, addr = dev.btAddr]() {
+                // 3秒后列出所有音频设备（调试用）
+                Sleep(3000);
+                audio::BtVolumeControl::ListAllRenderDevices();
+
+                for (int i = 0; i < 30; i++) {
+                    Sleep(1000);
+                    if (btVolume_.BindToDevice(name, addr)) {
+                        // 绑定成功，设置当前音量
+                        int pos = static_cast<int>(SendMessageW(hSlider_, TBM_GETPOS, 0, 0));
+                        btVolume_.SetVolume(pos / 100.0f);
+                        break;
+                    }
+                }
+            }).detach();
+        }
+    } else if (msg.find(L"失败") != std::wstring::npos && connecting_) {
+        connecting_ = false;
+        UpdateStatus(L"连接失败");
+        UpdateButtons();
+    }
 }
 
 void MainWindow::OnClearLog() {
