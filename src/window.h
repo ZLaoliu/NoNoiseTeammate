@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 // window.h - 主窗口实现
 #include "app.h"
 #include "audio.h"
@@ -32,7 +32,6 @@ private:
         IDC_LOG_PANEL,
         IDC_LOG_LABEL,
         IDC_BTN_CLEAR_LOG,
-        IDC_AUDIO_OUTPUT_COMBO,
     };
 
     void OnCreate();
@@ -43,8 +42,6 @@ private:
     void OnVolumeChanged(int pos);
     void OnLog(const std::wstring& msg);
     void OnClearLog();
-    void OnAudioOutputChanged(int sel);
-    void LoadAudioOutputDevices();
     void UpdateDeviceList();
     void UpdateStatus(const std::wstring& text);
     void UpdateButtons();
@@ -63,14 +60,12 @@ private:
     HWND hLogLabel_ = nullptr;
     HWND hLogPanel_ = nullptr;
     HWND hClearLog_ = nullptr;
-    HWND hAudioOutputCombo_ = nullptr;
 
     audio::AudioPlayer audioPlayer_;
     audio::BtVolumeControl btVolume_;
     bt_audio::BtAudioConnection btAudio_;
 
     std::vector<bt_audio::BtAudioDevice> devices_;
-    std::vector<audio::AudioDeviceInfo> audioDevices_;
     bool connecting_ = false;
     bool refreshing_ = false;
 

@@ -1,4 +1,4 @@
-﻿// bt_audio.cpp - 蓝牙音频连接（WinRT AudioPlaybackConnection）
+// bt_audio.cpp - 蓝牙音频连接（WinRT AudioPlaybackConnection）
 #include "bt_audio.h"
 #include <roapi.h>
 #include <inspectable.h>
@@ -208,8 +208,12 @@ bool BtAudioConnection::Connect(const std::wstring& deviceId) {
     if (!Init()) return false;
     if (connected_) return false;
 
-    Disconnect();
+    shouldStop_ = true;
+    if (connectTh_.joinable()) {
+        connectTh_.join();
+    }
     shouldStop_ = false;
+
     connectTh_ = std::thread([this, deviceId]() { ConnectThread(deviceId); });
     return true;
 }
@@ -219,24 +223,8 @@ void BtAudioConnection::Disconnect() {
     connected_ = false;
 
     if (connectTh_.joinable()) {
-        connectTh_.detach();
         app::Log(L"[BtAudio] 正在断开连接...");
-    }
-
-    if (connection_) {
-        IAPC* conn = (IAPC*)connection_;
-        connection_ = nullptr;
-        IClosable* closable = nullptr;
-        HRESULT hr = conn->lpVtbl->QueryInterface(conn, IID_IClosable, (void**)&closable);
-        if (SUCCEEDED(hr) && closable) {
-            app::Log(L"[BtAudio] 关闭连接...");
-            hr = closable->lpVtbl->Close(closable);
-            app::Log(L"[BtAudio] Close 结果: 0x%08X", hr);
-            closable->lpVtbl->Release(closable);
-        } else {
-            app::Log(L"[BtAudio] QI IClosable 失败: 0x%08X", hr);
-        }
-        conn->lpVtbl->Release(conn);
+        connectTh_.join();
     }
 }
 
@@ -258,34 +246,6 @@ static IAPC* CreateConnection(const std::wstring& deviceId) {
 void BtAudioConnection::ConnectThread(const std::wstring& deviceId) {
     app::Log(L"[BtAudio] 正在建立音频连接...");
 
-    // 第一次连接（预热）：只 Start，不 Open，激活系统 A2DP Sink 服务
-    // 这样第二次真正连接时就能直接听到声音
-    if (!preheated_) {
-        app::Log(L"[BtAudio] 首次连接，正在预热系统服务...");
-        IAPC* warmupConn = CreateConnection(deviceId);
-        if (warmupConn) {
-            HRESULT hr = warmupConn->lpVtbl->Start(warmupConn);
-            if (SUCCEEDED(hr)) {
-                Sleep(200);
-                IClosable* closable = nullptr;
-                hr = warmupConn->lpVtbl->QueryInterface(warmupConn, IID_IClosable, (void**)&closable);
-                if (SUCCEEDED(hr) && closable) {
-                    closable->lpVtbl->Close(closable);
-                    closable->lpVtbl->Release(closable);
-                }
-                preheated_ = true;
-                app::Log(L"[BtAudio] 预热完成");
-            }
-            warmupConn->lpVtbl->Release(warmupConn);
-        }
-
-        if (shouldStop_) {
-            app::Log(L"[BtAudio] 用户已取消");
-            return;
-        }
-    }
-
-    // 真正的连接
     IAPC* conn = CreateConnection(deviceId);
     if (!conn) {
         app::Log(L"[BtAudio] 创建连接对象失败");
@@ -293,7 +253,6 @@ void BtAudioConnection::ConnectThread(const std::wstring& deviceId) {
     }
 
     app::Log(L"[BtAudio] 连接对象创建成功");
-    connection_ = conn;
 
     int state = -1;
     conn->lpVtbl->get_State(conn, &state);
@@ -310,6 +269,13 @@ void BtAudioConnection::ConnectThread(const std::wstring& deviceId) {
 
     if (shouldStop_) {
         app::Log(L"[BtAudio] 用户已取消");
+        IClosable* closable = nullptr;
+        hr = conn->lpVtbl->QueryInterface(conn, IID_IClosable, (void**)&closable);
+        if (SUCCEEDED(hr) && closable) {
+            closable->lpVtbl->Close(closable);
+            closable->lpVtbl->Release(closable);
+        }
+        conn->lpVtbl->Release(conn);
         return;
     }
 
@@ -334,6 +300,20 @@ void BtAudioConnection::ConnectThread(const std::wstring& deviceId) {
         pollCount++;
     }
 
+    if (shouldStop_) {
+        app::Log(L"[BtAudio] 用户取消连接");
+        IClosable* closable = nullptr;
+        hr = conn->lpVtbl->QueryInterface(conn, IID_IClosable, (void**)&closable);
+        if (SUCCEEDED(hr) && closable) {
+            app::Log(L"[BtAudio] 关闭连接...");
+            closable->lpVtbl->Close(closable);
+            app::Log(L"[BtAudio] Close 结果: 0x%08X", hr);
+            closable->lpVtbl->Release(closable);
+        }
+        conn->lpVtbl->Release(conn);
+        return;
+    }
+
     connected_ = true;
     if (state == 1) {
         app::Log(L"[BtAudio] 蓝牙音频连接成功！音频应已在系统中播放");
@@ -341,8 +321,20 @@ void BtAudioConnection::ConnectThread(const std::wstring& deviceId) {
         app::Log(L"[BtAudio] 状态=%d，音频可能仍会播放", state);
     }
     app::Log(L"[BtAudio] 提示：请确保手机已选择电脑作为音频输出设备");
+
+    while (!shouldStop_) {
+        Sleep(200);
+    }
+
+    IClosable* closable = nullptr;
+    hr = conn->lpVtbl->QueryInterface(conn, IID_IClosable, (void**)&closable);
+    if (SUCCEEDED(hr) && closable) {
+        app::Log(L"[BtAudio] 关闭连接...");
+        hr = closable->lpVtbl->Close(closable);
+        app::Log(L"[BtAudio] Close 结果: 0x%08X", hr);
+        closable->lpVtbl->Release(closable);
+    }
+    conn->lpVtbl->Release(conn);
 }
 
 } // namespace bt_audio
-
-bool bt_audio::BtAudioConnection::preheated_ = false;

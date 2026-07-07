@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 // audio.h - 音频播放管理
 // 功能：接收 A2DP 解码后的 PCM 数据，用 WASAPI 播放
 #include "app.h"
@@ -93,21 +93,9 @@ private:
     IMMDeviceEnumerator* enumerator_ = nullptr;
     IAudioEndpointVolume* endpointVolume_ = nullptr;
     ISimpleAudioVolume* sessionVolume_ = nullptr;
+    IAudioSessionControl* sessionControl_ = nullptr;
     std::wstring lastDeviceName_;
     std::wstring lastBtAddr_;
 };
-
-// 音频设备信息
-struct AudioDeviceInfo {
-    std::wstring id;
-    std::wstring name;
-    bool isDefault = false;
-};
-
-// 枚举所有活跃的音频渲染设备
-std::vector<AudioDeviceInfo> EnumRenderDevices();
-
-// 切换默认音频输出设备
-bool SetDefaultRenderDevice(const std::wstring& deviceId);
 
 } // namespace audio

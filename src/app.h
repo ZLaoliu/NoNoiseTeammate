@@ -15,7 +15,7 @@ constexpr const wchar_t* kAppClass = L"NoNoiseTeammateWnd";
 
 // 主窗口尺寸
 constexpr int kWindowWidth = 520;
-constexpr int kWindowHeight = 680;
+constexpr int kWindowHeight = 650;
 
 // 自定义窗口消息
 enum : UINT {

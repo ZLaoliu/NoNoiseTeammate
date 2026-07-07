@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 // bt_audio.h - 蓝牙音频连接（WinRT AudioPlaybackConnection）
 #include "app.h"
 #include <string>
@@ -38,8 +38,6 @@ private:
     std::atomic<bool> connected_{false};
     std::atomic<bool> shouldStop_{false};
     std::thread connectTh_;
-    void* connection_ = nullptr;
-    static bool preheated_;
 };
 
 } // namespace bt_audio
