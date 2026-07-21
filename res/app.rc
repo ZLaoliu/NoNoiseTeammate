@@ -1,0 +1,5 @@
+#include "resource.h"
+#include <windows.h>
+
+// 应用图标（来自用户上传的图标，多尺寸）
+IDI_APP ICON "app.ico"

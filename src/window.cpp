@@ -1,5 +1,6 @@
 // window.cpp - 主窗口实现（圆形 Apple 风格毛玻璃 / GDI+ / 不吵队友）
 #include "window.h"
+#include "resource.h"   // 内嵌图标 IDI_APP
 #include <shellscalingapi.h>
 #include <windowsx.h>
 #include <cmath>
@@ -118,12 +119,12 @@ bool MainWindow::Create() {
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr; // DWM 玻璃 + GDI+ 自绘
     wc.lpszClassName = app::kAppClass;
-    wc.hIcon = nullptr;
-    RegisterClassExW(&wc);
-
     dpi_ = static_cast<int>(GetDpiForSystem());
     RecreateFonts();
     hIconApp_ = CreateAppIcon();
+    wc.hIcon = hIconApp_;       // 内嵌 IDI_APP（含多分辨率）
+    wc.hIconSm = hIconApp_;
+    RegisterClassExW(&wc);
 
     // 无边框圆形窗口：不要 WS_CAPTION / WS_SYSMENU / 标题栏
     DWORD style = WS_POPUP;
@@ -310,8 +311,15 @@ void MainWindow::SetWindowRegion() {
 }
 
 // ============ 图标与托盘 ============
-// 运行时用 GDI+ 绘制品牌图标，返回 HICON（不读取任何外部 .ico 文件）
+// 优先使用内嵌资源 IDI_APP（含多分辨率，与资源管理器/任务栏图标完全一致）；
+// 仅当资源缺失时，回退到运行时用 GDI+ 绘制品牌图标。
 HICON MainWindow::CreateAppIcon() {
+    HMODULE hMod = GetModuleHandleW(nullptr);
+    HICON h = reinterpret_cast<HICON>(LoadImageW(
+        hMod, MAKEINTRESOURCE(IDI_APP), IMAGE_ICON, 0, 0, LR_DEFAULTCOLOR));
+    if (h) return h;
+
+    // 兜底：运行时用 GDI+ 绘制
     const int S = 64;
     Gdiplus::Bitmap* bmp = new Gdiplus::Bitmap(S, S, PixelFormat32bppARGB);
     {
@@ -342,7 +350,7 @@ HICON MainWindow::CreateAppIcon() {
         g.FillRectangle(&w, rcLine);
     }
 
-    HICON h = nullptr;
+    h = nullptr;
     if (bmp->GetHICON(&h) != Gdiplus::Ok) h = nullptr;
     delete bmp;
     if (h) return h;
