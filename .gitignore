@@ -14,3 +14,6 @@ CMakeFiles/
 # 图标资源源文件需纳入版本控制（app.ico / app.rc / resource.h）；
 # 仅忽略 windres 编译产生的中间对象
 res/app_res.o
+# 已弃用的旧素材目录（v3/v4 遗留，不参与构建）
+res/assets/
+res/icons/
