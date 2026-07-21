@@ -31,9 +31,6 @@ include_directories(${CMAKE_SOURCE_DIR}/src)
 add_executable(NoNoiseTeammate WIN32
     src/main.cpp
     src/app.h
-    src/app.cpp
-    src/bluetooth.h
-    src/bluetooth.cpp
     src/audio.h
     src/audio.cpp
     src/window.h
@@ -42,22 +39,18 @@ add_executable(NoNoiseTeammate WIN32
     src/bt_audio.cpp
 )
 
+# 完全自包含：背景与图标均在运行时由 GDI+ 生成，无需复制任何外部资源
 target_link_libraries(NoNoiseTeammate PRIVATE
-    bthprops    # 蓝牙 API
-    bluetoothapis
-    setupapi    # SetupDi API
-    ole32       # COM / WASAPI
+    setupapi     # SetupDi API（枚举蓝牙音频设备接口）
+    ole32        # COM / WASAPI
     oleaut32
-    avrt        # 多媒体
-    winmm
     user32
     gdi32
-    comctl32
-    comdlg32
-    shell32
-    advapi32
+    gdiplus      # 高清素材加载与抗锯齿绘制
+    dwmapi       # DWM 玻璃模糊
+    shell32      # 托盘图标
+    advapi32     # 注册表持久化
     uuid
-    ksuser
     runtimeobject  # WinRT / RoInitialize
 )
 
