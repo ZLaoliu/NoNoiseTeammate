@@ -1,43 +1,42 @@
 // main.cpp - 不吵队友 入口
-// 功能：通过 A2DP 让手机蓝牙音频在电脑播放，独立音量控制
 #include "window.h"
-#include <shellscalingapi.h>
 #include <windows.h>
 #include <gdiplus.h>
-#pragma comment(lib, "shcore.lib")
-#pragma comment(lib, "gdiplus.lib")
 
-int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int cmdShow) {
-    // 初始化 GDI+（用于抗锯齿绘制与运行时生成图标/背景）
-    ULONG_PTR gdiplusToken = 0;
-    {
-        Gdiplus::GdiplusStartupInput input;
-        input.GdiplusVersion = 1;
-        input.DebugEventCallback = nullptr;
-        input.SuppressBackgroundThread = FALSE;
-        input.SuppressExternalCodecs = FALSE;
-        Gdiplus::GdiplusStartup(&gdiplusToken, &input, nullptr);
-    }
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int cmdShow) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
-    // 单实例限制
-    HANDLE hMutex = CreateMutexW(nullptr, TRUE, L"NoNoiseTeammate_SingleInstance_V1");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    HANDLE hMutex = CreateMutexW(nullptr, TRUE, L"NoNoiseTeammate_SingleInstance_V2");
+    DWORD mutexErr = GetLastError();
+    if (mutexErr == ERROR_ALREADY_EXISTS || (!hMutex && mutexErr == ERROR_ACCESS_DENIED)) {
         HWND hwnd = FindWindowW(app::kAppClass, app::kAppTitle);
         if (hwnd) {
-            // 窗口可能在托盘中隐藏（SW_HIDE），无法被跨进程 SetForegroundWindow 直接前置。
-            // 改为向主窗口投递“恢复”消息，由其自身线程 ShowWindow + SetForegroundWindow，更可靠。
+            AllowSetForegroundWindow(ASFW_ANY);
             PostMessageW(hwnd, app::WM_RESTORE_REQ, 0, 0);
         }
-        CloseHandle(hMutex);
+        if (hMutex) CloseHandle(hMutex);
         return 0;
     }
 
-    // 高 DPI 支持
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    Gdiplus::GdiplusStartupInput gdiInput;
+    ULONG_PTR gdiToken = 0;
+    if (Gdiplus::GdiplusStartup(&gdiToken, &gdiInput, nullptr) != Gdiplus::Ok) {
+        if (hMutex) {
+            ReleaseMutex(hMutex);
+            CloseHandle(hMutex);
+        }
+        return 1;
+    }
 
-    // 初始化 COM（用于 WASAPI / WinRT）
-    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    if (FAILED(hr)) return 1;
+    HRESULT hrCom = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(hrCom) && hrCom != RPC_E_CHANGED_MODE) {
+        Gdiplus::GdiplusShutdown(gdiToken);
+        if (hMutex) {
+            ReleaseMutex(hMutex);
+            CloseHandle(hMutex);
+        }
+        return 1;
+    }
 
     int ret = 0;
     {
@@ -48,20 +47,17 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int cmdShow) {
         }
     }
 
-    CoUninitialize();
-    ReleaseMutex(hMutex);
-    CloseHandle(hMutex);
-
-    // 关闭 GDI+
-    if (gdiplusToken) Gdiplus::GdiplusShutdown(gdiplusToken);
-
+    if (SUCCEEDED(hrCom)) CoUninitialize();
+    Gdiplus::GdiplusShutdown(gdiToken);
+    if (hMutex) {
+        ReleaseMutex(hMutex);
+        CloseHandle(hMutex);
+    }
     return ret;
 }
 
-// 为 MinGW 静态链接提供入口
 #ifdef __MINGW32__
 int main() {
-    return wWinMain(GetModuleHandleW(nullptr), nullptr,
-        GetCommandLineW(), SW_SHOWDEFAULT);
+    return wWinMain(GetModuleHandleW(nullptr), nullptr, GetCommandLineW(), SW_SHOWDEFAULT);
 }
 #endif

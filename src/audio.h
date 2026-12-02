@@ -1,58 +1,55 @@
 #pragma once
-// audio.h - 蓝牙音频音量控制
-// 通过 WASAPI 控制“手机蓝牙音频”所在渲染端点/会话的主音量，
-// 实现与系统其他声音相互独立。
+// audio.h - 手机蓝牙音频独立音量与静音控制（WASAPI 会话级）
 #include "app.h"
-#include <windows.h>
-#include <mmdeviceapi.h>
-#include <audioclient.h>
-#include <endpointvolume.h>
-#include <audiopolicy.h>
 #include <string>
+#include <thread>
+#include <atomic>
 #include <mutex>
+#include <functional>
 
 namespace audio {
 
-// 蓝牙音频音量控制
-// 优先绑定到蓝牙音频会话（ISimpleAudioVolume），其次绑定到蓝牙渲染端点
-//（IAudioEndpointVolume）。两者都只对手机传来的音频生效，不干扰系统音量。
-//
-// 线程安全：绑定在后台线程进行，而 UI 滑块线程会并发调用 SetVolume/GetVolume。
-// 所有访问 sessionVolume_/endpointVolume_/sessionControl_/enumerator_ 的方法都加锁，
-// 避免跨线程竞态导致的访问违规崩溃。
 class BtVolumeControl {
 public:
     BtVolumeControl();
     ~BtVolumeControl();
 
-    // 根据蓝牙设备名称/地址查找并绑定到对应的音频渲染端点或会话
-    bool BindToDevice(const std::wstring& deviceName, const std::wstring& btAddr);
+    BtVolumeControl(const BtVolumeControl&) = delete;
+    BtVolumeControl& operator=(const BtVolumeControl&) = delete;
 
-    // 设置音量 (0.0 - 1.0)
-    bool SetVolume(float v);
+    // 启动会话监听并持续同步目标音量/静音状态
+    void Start(const std::wstring& deviceName, const std::wstring& btAddr,
+               float initialVolume, bool initialMuted);
 
-    // 获取当前音量
-    float GetVolume();
+    // 停止后台监听并释放 COM 资源
+    void Stop();
 
-    // 是否已绑定
-    bool IsBound() const {
-        std::lock_guard<std::recursive_mutex> lk(mtx_);
-        return endpointVolume_ != nullptr || sessionVolume_ != nullptr;
-    }
+    // 线程安全设置目标音量 [0.0, 1.0] 与静音（立即唤醒后台线程应用）
+    void SetVolume(float v);
+    void SetMuted(bool muted);
 
-    // 释放资源
-    void Release();
+    float GetVolume() const { return targetVolume_.load(); }
+    bool IsMuted() const { return targetMuted_.load(); }
+    bool IsSessionBound() const { return sessionBound_.load(); }
+
+    // 音频状态回调（线程安全注册/清除）
+    using StatusCallback = std::function<void(app::AudioState state, bool bound, float peak)>;
+    void SetStatusCallback(StatusCallback cb);
 
 private:
-    bool FindEndpoint(const std::wstring& deviceName, const std::wstring& btAddr);
-    bool FindSession();
+    void WorkerThread(std::wstring deviceName, std::wstring btAddr);
+    void NotifyStatus(app::AudioState st, bool bound, float peak);
 
-    mutable std::recursive_mutex mtx_;
-    IMMDeviceEnumerator* enumerator_ = nullptr;
-    IAudioEndpointVolume* endpointVolume_ = nullptr;
-    ISimpleAudioVolume* sessionVolume_ = nullptr;
-    IAudioSessionControl* sessionControl_ = nullptr;
-    std::wstring lastDeviceName_;
+    std::atomic<bool> running_{false};
+    std::atomic<float> targetVolume_{1.0f};
+    std::atomic<bool> targetMuted_{false};
+    std::atomic<bool> dirty_{true};
+    std::atomic<bool> sessionBound_{false};
+
+    HANDLE wakeEvent_ = nullptr;
+    std::thread workerTh_;
+    std::mutex cbMtx_;
+    StatusCallback statusCb_;
 };
 
 } // namespace audio
