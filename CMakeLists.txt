@@ -10,9 +10,9 @@ if(MSVC)
     add_compile_options(/Zc:__cplusplus /utf-8 $<$<CONFIG:Release>:/O2>)
     add_link_options(/SUBSYSTEM:WINDOWS /ENTRY:wWinMainCRTStartup)
 else()
-    add_compile_options(-O2 -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -Wall -Wextra)
+    add_compile_options(-Os -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti -Wall -Wextra)
     add_link_options(-static -static-libgcc -static-libstdc++ -s
-        -Wl,--gc-sections -Wl,--exclude-all-symbols
+        -Wl,--gc-sections -Wl,--as-needed -Wl,--exclude-all-symbols
         -Wl,--subsystem,windows -mwindows)
 endif()
 

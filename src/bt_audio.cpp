@@ -263,10 +263,13 @@ std::wstring ReadDeviceRegistryString(HDEVINFO hDevInfo, SP_DEVINFO_DATA* devInf
     DWORD regType = 0, reqBytes = 0;
     SetupDiGetDeviceRegistryPropertyW(hDevInfo, devInfo, prop, &regType, nullptr, 0, &reqBytes);
     if (reqBytes == 0 || reqBytes > 4096) return L"";
-    std::vector<BYTE> buf(reqBytes + sizeof(wchar_t), 0);
-    if (SetupDiGetDeviceRegistryPropertyW(hDevInfo, devInfo, prop, &regType, buf.data(), reqBytes, nullptr) &&
+    const size_t chars = (reqBytes + sizeof(wchar_t) - 1) / sizeof(wchar_t);
+    std::vector<wchar_t> buf(chars + 1, L'\0');
+    if (SetupDiGetDeviceRegistryPropertyW(hDevInfo, devInfo, prop, &regType,
+                                          reinterpret_cast<BYTE*>(buf.data()),
+                                          static_cast<DWORD>(chars * sizeof(wchar_t)), nullptr) &&
         regType == REG_SZ) {
-        return reinterpret_cast<const wchar_t*>(buf.data());
+        return buf.data();
     }
     return L"";
 }
@@ -345,7 +348,7 @@ std::vector<BtAudioDevice> BtAudioConnection::EnumerateDevices() {
         for (DWORD i = 0; SetupDiEnumDeviceInterfaces(hDevInfo, nullptr, &interfaceGuid, i, &ifData); ++i) {
             DWORD requiredSize = 0;
             SetupDiGetDeviceInterfaceDetailW(hDevInfo, &ifData, nullptr, 0, &requiredSize, nullptr);
-            if (requiredSize == 0) continue;
+            if (requiredSize < sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W)) continue;
 
             std::vector<BYTE> detailBuf(requiredSize);
             auto* pDetail = reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W*>(detailBuf.data());

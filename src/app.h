@@ -9,7 +9,7 @@ constexpr const wchar_t* kAppClass = L"NoNoiseTeammateWnd_V2";
 
 // 主窗口逻辑尺寸（DPI = 96 基准）
 constexpr int kWindowWidth = 360;
-constexpr int kWindowHeight = 420;
+constexpr int kWindowHeight = 476;
 
 // 自定义窗口消息
 // WPARAM = ConnState, LPARAM = heap wchar_t* status/error text (UI 负责 delete[], 可为 nullptr)

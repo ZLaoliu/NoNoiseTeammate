@@ -39,10 +39,12 @@ std::wstring RegGetStr(const wchar_t* name) {
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kRegKey, 0, KEY_QUERY_VALUE, &hk) == ERROR_SUCCESS) {
         DWORD type = 0, size = 0;
         if (RegQueryValueExW(hk, name, nullptr, &type, nullptr, &size) == ERROR_SUCCESS &&
-            type == REG_SZ && size > 0) {
-            out.resize(size / sizeof(wchar_t));
+            type == REG_SZ && size > 0 && size <= 32768) {
+            const size_t chars = (size + sizeof(wchar_t) - 1) / sizeof(wchar_t);
+            out.resize(chars);
+            DWORD bufBytes = static_cast<DWORD>(chars * sizeof(wchar_t));
             if (RegQueryValueExW(hk, name, nullptr, &type,
-                                 reinterpret_cast<BYTE*>(out.data()), &size) == ERROR_SUCCESS) {
+                                 reinterpret_cast<BYTE*>(out.data()), &bufBytes) == ERROR_SUCCESS) {
                 while (!out.empty() && out.back() == L'\0') out.pop_back();
             } else {
                 out.clear();
@@ -132,6 +134,7 @@ MainWindow::MainWindow() {
 
 MainWindow::~MainWindow() {
     if (scanTh_.joinable()) scanTh_.join();
+    DisposeBackBuffer();
     DisposeFonts();
     ReleaseAppIcons();
     g_main = nullptr;
@@ -286,7 +289,7 @@ LRESULT MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (selectedDevice_ >= 0 && selectedDevice_ < static_cast<int>(devices_.size())) {
                 const auto& dev = devices_[selectedDevice_];
                 RegSetStr(L"LastDeviceId", dev.id);
-                btVolume_.Start(dev.name, dev.btAddr, volume_, muted_);
+                btVolume_.Start(dev.name, dev.btAddr, selectedRenderId_, volume_, muted_);
             }
             audioState_ = app::AudioState::WaitingSession;
             sessionBound_ = false;
@@ -380,6 +383,11 @@ void MainWindow::ConfigureDwmWindow() {
 void MainWindow::OnDpiChanged(UINT newDpi, const RECT* prc) {
     dpi_ = static_cast<int>(newDpi);
     RecreateFonts();
+    LoadAppIcons();
+    if (hwnd_) {
+        SendMessageW(hwnd_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hIconBig_));
+        SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hIconSmall_));
+    }
     if (prc) {
         SetWindowPos(hwnd_, nullptr, prc->left, prc->top,
                      prc->right - prc->left, prc->bottom - prc->top,
@@ -392,10 +400,13 @@ void MainWindow::OnDpiChanged(UINT newDpi, const RECT* prc) {
 
 // ============ 图标与托盘 ============
 void MainWindow::LoadAppIcons() {
-    ReleaseAppIcons();
+    HICON oldBig = ownsIconBig_ ? hIconBig_ : nullptr;
+    HICON oldSm = ownsIconSmall_ ? hIconSmall_ : nullptr;
+
     HMODULE mod = GetModuleHandleW(nullptr);
-    int bigW = GetSystemMetrics(SM_CXICON);
-    int smW = GetSystemMetrics(SM_CXSMICON);
+    UINT effDpi = static_cast<UINT>(dpi_ > 0 ? dpi_ : 96);
+    int bigW = GetSystemMetricsForDpi(SM_CXICON, effDpi);
+    int smW = GetSystemMetricsForDpi(SM_CXSMICON, effDpi);
 
     hIconBig_ = reinterpret_cast<HICON>(LoadImageW(
         mod, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, bigW, bigW, LR_DEFAULTCOLOR));
@@ -406,6 +417,13 @@ void MainWindow::LoadAppIcons() {
         mod, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, smW, smW, LR_DEFAULTCOLOR));
     if (hIconSmall_) ownsIconSmall_ = true;
     else { hIconSmall_ = LoadIconW(nullptr, IDI_APPLICATION); ownsIconSmall_ = false; }
+
+    if (hwnd_) {
+        SendMessageW(hwnd_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hIconBig_));
+        SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hIconSmall_));
+    }
+    if (oldBig) DestroyIcon(oldBig);
+    if (oldSm) DestroyIcon(oldSm);
 }
 
 void MainWindow::ReleaseAppIcons() {
@@ -469,7 +487,19 @@ void MainWindow::RemoveTrayIcon() {
     trayAdded_ = false;
 }
 
-void MainWindow::HideToTray() { ShowWindow(hwnd_, SW_HIDE); }
+void MainWindow::DisposeBackBuffer() {
+    delete backBmp_;
+    backBmp_ = nullptr;
+    backBmpW_ = 0;
+    backBmpH_ = 0;
+}
+
+void MainWindow::HideToTray() {
+    ShowWindow(hwnd_, SW_HIDE);
+    DisposeBackBuffer();
+    SetProcessWorkingSetSize(GetCurrentProcess(),
+                             static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+}
 
 void MainWindow::RestoreFromTray() {
     ShowWindow(hwnd_, SW_SHOW);
@@ -504,6 +534,7 @@ void MainWindow::OnTrayMenu() {
     DestroyMenu(hMenu);
     menuOpen_ = false;
 
+    if (!IsWindow(hwnd_)) return;
     if (cmd == 1) RestoreFromTray();
     else if (cmd == 3) OnStop();
     else if (cmd == 2) PostMessageW(hwnd_, kCmdTrayExit, 0, 0);
@@ -511,8 +542,10 @@ void MainWindow::OnTrayMenu() {
 
 // ============ 布局 ============
 void MainWindow::OnSize() {
+    if (IsIconic(hwnd_)) return;
     RECT rc{};
     GetClientRect(hwnd_, &rc);
+    if (rc.right <= 0 || rc.bottom <= 0) return;
     const float W = static_cast<float>(rc.right);
     const float margin = ScaleF(18.0f);
     const float cardW = W - margin * 2.0f;
@@ -532,7 +565,10 @@ void MainWindow::OnSize() {
                                   std::max(ScaleF(120.0f), devBoxRight - (rcDevCard_.X + ScaleF(10.0f))),
                                   ScaleF(60.0f));
 
-    rcVolCard_     = Gdiplus::RectF(margin, ScaleF(180.0f), cardW, ScaleF(124.0f));
+    rcVolCard_     = Gdiplus::RectF(margin, ScaleF(234.0f), cardW, ScaleF(124.0f));
+    rcOutCard_     = Gdiplus::RectF(margin, ScaleF(176.0f), cardW, ScaleF(48.0f));
+    rcOutBox_      = Gdiplus::RectF(rcOutCard_.X + ScaleF(74.0f), rcOutCard_.Y + ScaleF(8.0f),
+                                    std::max(ScaleF(80.0f), cardW - ScaleF(84.0f)), ScaleF(32.0f));
     rcMute_        = Gdiplus::RectF(rcVolCard_.X + cardW - ScaleF(94.0f), rcVolCard_.Y + ScaleF(10.0f),
                                     ScaleF(28.0f), ScaleF(24.0f));
     rcSliderTrack_ = Gdiplus::RectF(rcVolCard_.X + ScaleF(16.0f), rcVolCard_.Y + ScaleF(60.0f),
@@ -540,8 +576,8 @@ void MainWindow::OnSize() {
     rcSliderHit_   = Gdiplus::RectF(rcSliderTrack_.X - ScaleF(10.0f), rcSliderTrack_.Y - ScaleF(14.0f),
                                     rcSliderTrack_.Width + ScaleF(20.0f), ScaleF(36.0f));
 
-    rcPower_  = Gdiplus::RectF(margin, ScaleF(320.0f), cardW, ScaleF(48.0f));
-    rcFooter_ = Gdiplus::RectF(margin, ScaleF(376.0f), cardW, ScaleF(28.0f));
+    rcPower_  = Gdiplus::RectF(margin, ScaleF(374.0f), cardW, ScaleF(48.0f));
+    rcFooter_ = Gdiplus::RectF(margin, ScaleF(430.0f), cardW, ScaleF(28.0f));
 }
 
 // ============ 绘制 ============
@@ -653,7 +689,8 @@ void MainWindow::DrawDeviceCard(Gdiplus::Graphics* g) {
                          rcDeviceBox_.Y + (rcDeviceBox_.Height - icoSz) * 0.5f,
                          icoSz, icoSz);
     bool hasDev = (selectedDevice_ >= 0 && selectedDevice_ < static_cast<int>(devices_.size()));
-    bool radioOn = hasDev && devices_[selectedDevice_].btRadioConnected;
+    bool radioOn = hasDev && (devices_[selectedDevice_].btRadioConnected ||
+                              connState_ == app::ConnState::Connected);
     Gdiplus::Color icoBg = radioOn ? C(55, 52, 199, 89)
                                    : (hasDev ? C(55, 124, 110, 255) : C(30, 255, 255, 255));
     FillRoundRect(g, rcIco, icoSz * 0.5f, icoBg, C(50, 255, 255, 255), 1.0f);
@@ -691,8 +728,10 @@ void MainWindow::DrawDeviceCard(Gdiplus::Graphics* g) {
     Gdiplus::Color subColor = C(165, 200, 208, 230);
     if (hasDev) {
         const auto& d = devices_[selectedDevice_];
-        if (d.btRadioConnected) {
-            subLine = L"蓝牙无线已连接 · 点击可切换设备";
+        if (d.btRadioConnected || connState_ == app::ConnState::Connected) {
+            subLine = (connState_ == app::ConnState::Connected)
+                ? L"A2DP 音频已激活 · 正在转发至电脑输出"
+                : L"蓝牙无线已连接 · 点击可切换设备";
             subColor = C(220, 96, 224, 130);
         } else {
             subLine = L"当前未在手机端连接 · " + (d.btAddr.empty() ? L"请先蓝牙配对" : d.btAddr);
@@ -726,6 +765,39 @@ void MainWindow::DrawDeviceCard(Gdiplus::Graphics* g) {
         drawArrow(rcPrev_, true, HitArea::PrevBtn);
         drawArrow(rcNext_, false, HitArea::NextBtn);
     }
+}
+
+void MainWindow::DrawOutputCard(Gdiplus::Graphics* g) {
+    FillRoundRect(g, rcOutCard_, ScaleF(12.0f), C(255, 31, 34, 50), C(36, 255, 255, 255), 1.0f);
+
+    DrawTextBox(g, L"输出至", fontCardTitle_,
+                Gdiplus::RectF(rcOutCard_.X + ScaleF(14.0f), rcOutCard_.Y + ScaleF(4.0f),
+                               ScaleF(60.0f), rcOutCard_.Height - ScaleF(8.0f)),
+                Gdiplus::StringAlignmentNear, Gdiplus::StringAlignmentCenter, C(190, 220, 225, 245));
+
+    bool hover = (hoverArea_ == HitArea::OutputBox);
+    bool press = (pressedArea_ == HitArea::OutputBox);
+    Gdiplus::Color boxBg = press ? C(45, 255, 255, 255) : (hover ? C(30, 255, 255, 255) : C(18, 255, 255, 255));
+    FillRoundRect(g, rcOutBox_, ScaleF(8.0f), boxBg, C(28, 255, 255, 255), 1.0f);
+
+    std::wstring label = selectedRenderName_.empty() ? L"跟随系统默认输出" : selectedRenderName_;
+    DrawTextBox(g, label.c_str(), fontSub_,
+                Gdiplus::RectF(rcOutBox_.X + ScaleF(10.0f), rcOutBox_.Y,
+                               std::max(ScaleF(40.0f), rcOutBox_.Width - ScaleF(30.0f)), rcOutBox_.Height),
+                Gdiplus::StringAlignmentNear, Gdiplus::StringAlignmentCenter, C(235, 235, 240, 255));
+
+    // 右侧下拉小三角
+    Gdiplus::Pen arrowPen(C(190, 220, 225, 245), ScaleF(1.5f));
+    arrowPen.SetStartCap(Gdiplus::LineCapRound);
+    arrowPen.SetEndCap(Gdiplus::LineCapRound);
+    float ax = rcOutBox_.X + rcOutBox_.Width - ScaleF(15.0f);
+    float ay = rcOutBox_.Y + rcOutBox_.Height * 0.5f + ScaleF(1.5f);
+    Gdiplus::PointF pts[3] = {
+        { ax - ScaleF(3.5f), ay - ScaleF(2.5f) },
+        { ax,                ay + ScaleF(1.5f) },
+        { ax + ScaleF(3.5f), ay - ScaleF(2.5f) }
+    };
+    g->DrawLines(&arrowPen, pts, 3);
 }
 
 void MainWindow::DrawVolumeCard(Gdiplus::Graphics* g) {
@@ -801,20 +873,20 @@ void MainWindow::DrawVolumeCard(Gdiplus::Graphics* g) {
     Gdiplus::Pen thumbRing(muted_ ? C(190, 255, 90, 80) : C(220, 124, 110, 255), ScaleF(2.0f));
     g->DrawEllipse(&thumbRing, thumbX - thumbR, thumbY - thumbR, thumbR * 2.0f, thumbR * 2.0f);
 
-    const wchar_t* sessionTxt = L"连接蓝牙后自动锁定手机音频流";
+    const wchar_t* sessionTxt = L"连接蓝牙后直接转发手机音频到电脑";
     Gdiplus::Color sessionClr = C(155, 200, 208, 230);
     if (connState_ == app::ConnState::Connected) {
         if (audioState_ == app::AudioState::Error) {
-            sessionTxt = L"音频会话监听初始化失败";
+            sessionTxt = L"音频通道初始化失败，请检查输出设备";
             sessionClr = C(240, 255, 110, 100);
         } else if (sessionBound_ && audioState_ == app::AudioState::Streaming) {
-            sessionTxt = L"手机音频流已锁定 · 正在独立控制";
+            sessionTxt = L"手机音频直连转发中 · 独立控制音量";
             sessionClr = C(235, 98, 224, 134);
         } else if (sessionBound_) {
-            sessionTxt = L"音频会话已锁定 · 手机暂停或静音中";
+            sessionTxt = L"音频通道已就绪 · 等待手机播放";
             sessionClr = C(220, 120, 210, 255);
         } else {
-            sessionTxt = L"A2DP 已连接 · 请在手机上点击播放媒体";
+            sessionTxt = L"A2DP 已连接 · 正在建立音频转发通道…";
             sessionClr = C(225, 255, 195, 90);
         }
     }
@@ -881,7 +953,7 @@ void MainWindow::DrawPowerButton(Gdiplus::Graphics* g) {
 
 void MainWindow::DrawFooter(Gdiplus::Graphics* g) {
     const wchar_t* msg = statusDetail_.empty()
-        ? L"声音经系统默认播放设备输出 · 滚轮可快速调音量"
+        ? L"WASAPI 直采转发 · 滚轮快速调手机音量"
         : statusDetail_.c_str();
     DrawTextBox(g, msg, fontSub_, rcFooter_,
                 Gdiplus::StringAlignmentCenter, Gdiplus::StringAlignmentCenter,
@@ -894,9 +966,15 @@ void MainWindow::OnPaint(HDC hdc) {
     int W = std::max(1L, rc.right);
     int H = std::max(1L, rc.bottom);
 
-    Gdiplus::Bitmap bmp(W, H, PixelFormat32bppPARGB);
-    {
-        Gdiplus::Graphics g(&bmp);
+    if (!backBmp_ || backBmpW_ != W || backBmpH_ != H) {
+        DisposeBackBuffer();
+        backBmp_ = new Gdiplus::Bitmap(W, H, PixelFormat32bppPARGB);
+        backBmpW_ = W;
+        backBmpH_ = H;
+    }
+
+    if (backBmp_) {
+        Gdiplus::Graphics g(backBmp_);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
         g.SetCompositingQuality(Gdiplus::CompositingQualityHighQuality);
@@ -904,14 +982,15 @@ void MainWindow::OnPaint(HDC hdc) {
         DrawBackground(&g, W, H);
         DrawHeader(&g, W);
         DrawDeviceCard(&g);
+        DrawOutputCard(&g);
         DrawVolumeCard(&g);
         DrawPowerButton(&g);
         DrawFooter(&g);
-    }
 
-    Gdiplus::Graphics screen(hdc);
-    screen.SetCompositingMode(Gdiplus::CompositingModeSourceCopy);
-    screen.DrawImage(&bmp, 0, 0);
+        Gdiplus::Graphics screen(hdc);
+        screen.SetCompositingMode(Gdiplus::CompositingModeSourceCopy);
+        screen.DrawImage(backBmp_, 0, 0);
+    }
 }
 
 // ============ 交互逻辑 ============
@@ -924,6 +1003,7 @@ MainWindow::HitArea MainWindow::HitTest(int x, int y) const {
         if (PtInRectF(rcNext_, x, y))  return HitArea::NextBtn;
     }
     if (PtInRectF(rcDeviceBox_, x, y)) return HitArea::DeviceBox;
+    if (PtInRectF(rcOutBox_, x, y))    return HitArea::OutputBox;
     if (PtInRectF(rcMute_, x, y))      return HitArea::MuteBtn;
     if (PtInRectF(rcSliderHit_, x, y)) return HitArea::VolumeSlider;
     if (PtInRectF(rcPower_, x, y))     return HitArea::PowerBtn;
@@ -998,18 +1078,21 @@ void MainWindow::OnLButtonUp(int x, int y) {
     case HitArea::CloseBtn:   HideToTray(); break;
     case HitArea::RefreshBtn: StartAsyncScan(); break;
     case HitArea::PrevBtn:
-        if (!devices_.empty() && connState_ == app::ConnState::Disconnected) {
+        if (!devices_.empty() && connState_ == app::ConnState::Disconnected &&
+            !btAudio_.IsConnecting() && !btAudio_.IsConnected()) {
             int n = static_cast<int>(devices_.size());
             SelectDeviceByIndex((selectedDevice_ - 1 + n) % n);
         }
         break;
     case HitArea::NextBtn:
-        if (!devices_.empty() && connState_ == app::ConnState::Disconnected) {
+        if (!devices_.empty() && connState_ == app::ConnState::Disconnected &&
+            !btAudio_.IsConnecting() && !btAudio_.IsConnected()) {
             int n = static_cast<int>(devices_.size());
             SelectDeviceByIndex((selectedDevice_ + 1) % n);
         }
         break;
     case HitArea::DeviceBox:  ShowDevicePopupMenu(); break;
+    case HitArea::OutputBox:  ShowOutputPopupMenu(); break;
     case HitArea::MuteBtn:    OnToggleMute(); break;
     case HitArea::PowerBtn:   OnStartOrCancel(); break;
     default: break;
@@ -1071,17 +1154,30 @@ void MainWindow::OnToggleMute() {
 // ============ 生命周期 ============
 void MainWindow::OnCreate() {
     lastDeviceId_ = RegGetStr(L"LastDeviceId");
+    selectedRenderId_ = RegGetStr(L"LastRenderId");
     float v = RegGetFloat(L"LastVolume", 0.85f);
     if (v < 0.0f || v > 1.0f) v = 0.85f;
     volume_ = v;
     muted_ = (RegGetStr(L"LastMuted") == L"1");
+    RefreshOutputLabel();
 
     int winDpi = static_cast<int>(GetDpiForWindow(hwnd_));
     if (winDpi > 0 && winDpi != dpi_) {
         dpi_ = winDpi;
+        LoadAppIcons();
         RecreateFonts();
-        SetWindowPos(hwnd_, nullptr, 0, 0, Scale(app::kWindowWidth), Scale(app::kWindowHeight),
-                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        HMONITOR hMon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        int winW = Scale(app::kWindowWidth);
+        int winH = Scale(app::kWindowHeight);
+        if (GetMonitorInfoW(hMon, &mi)) {
+            int x = mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - winW) / 2;
+            int y = mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - winH) / 2;
+            SetWindowPos(hwnd_, nullptr, x, y, winW, winH, SWP_NOZORDER | SWP_NOACTIVATE);
+        } else {
+            SetWindowPos(hwnd_, nullptr, 0, 0, winW, winH, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
     }
 
     ConfigureDwmWindow();
@@ -1115,6 +1211,7 @@ void MainWindow::OnCreate() {
 void MainWindow::OnDestroy() {
     reallyClosing_ = true;
     RemoveTrayIcon();
+    DisposeBackBuffer();
 
     // 先等待工作线程彻底停止并 join，再清空回调，避免线程竞态崩溃
     btAudio_.Disconnect();
@@ -1136,7 +1233,10 @@ void MainWindow::OnDestroy() {
 
 // ============ 设备扫描与连接控制 ============
 void MainWindow::StartAsyncScan() {
-    if (scanning_ || connState_ != app::ConnState::Disconnected) return;
+    if (scanning_ || connState_ != app::ConnState::Disconnected ||
+        btAudio_.IsConnecting() || btAudio_.IsConnected()) {
+        return;
+    }
     scanning_ = true;
     uint32_t seq = ++scanSeq_;
     if (scanTh_.joinable()) scanTh_.join();
@@ -1188,6 +1288,7 @@ void MainWindow::OnDevicesScanned(WPARAM seq, bt_audio::ScanResult* res) {
         statusDetail_.clear();
     }
 
+    RefreshOutputLabel();
     OnSize();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -1204,7 +1305,8 @@ void MainWindow::SelectDeviceByIndex(int idx) {
 
 void MainWindow::ShowDevicePopupMenu() {
     if (menuOpen_) return;
-    if (connState_ != app::ConnState::Disconnected) {
+    if (connState_ != app::ConnState::Disconnected ||
+        btAudio_.IsConnecting() || btAudio_.IsConnected()) {
         statusDetail_ = L"请先断开当前音频连接再切换设备";
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
@@ -1241,6 +1343,76 @@ void MainWindow::ShowDevicePopupMenu() {
     }
 }
 
+void MainWindow::RefreshOutputLabel() {
+    auto list = audio::BtVolumeControl::EnumerateRenderDevices();
+    std::wstring defaultLabel = L"跟随系统默认输出";
+    bool foundSelected = false;
+    for (const auto& d : list) {
+        if (d.id.empty()) {
+            defaultLabel = d.name;
+            continue;
+        }
+        if (!selectedRenderId_.empty() && d.id == selectedRenderId_) {
+            selectedRenderName_ = d.name;
+            foundSelected = true;
+            break;
+        }
+    }
+    if (!foundSelected) {
+        if (!selectedRenderId_.empty()) {
+            selectedRenderId_.clear();
+            RegSetStr(L"LastRenderId", L"");
+        }
+        selectedRenderName_ = defaultLabel;
+    }
+}
+
+void MainWindow::ShowOutputPopupMenu() {
+    if (menuOpen_) return;
+    menuOpen_ = true;
+
+    HMENU menu = CreatePopupMenu();
+    if (!menu) {
+        menuOpen_ = false;
+        return;
+    }
+
+    auto list = audio::BtVolumeControl::EnumerateRenderDevices();
+    if (list.empty()) {
+        list.push_back({ L"", L"跟随系统默认输出" });
+    }
+
+    for (size_t i = 0; i < list.size() && i < 60; ++i) {
+        bool checked = (i == 0) ? selectedRenderId_.empty() : (list[i].id == selectedRenderId_);
+        UINT flags = MF_STRING | (checked ? MF_CHECKED : 0);
+        AppendMenuW(menu, flags, 200 + static_cast<UINT>(i), list[i].name.c_str());
+        if (i == 0 && list.size() > 1) {
+            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        }
+    }
+
+    POINT pt{ static_cast<LONG>(rcOutBox_.X), static_cast<LONG>(rcOutBox_.GetBottom()) + Scale(4) };
+    ClientToScreen(hwnd_, &pt);
+    SetForegroundWindow(hwnd_);
+    UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
+                              pt.x, pt.y, 0, hwnd_, nullptr);
+    PostMessageW(hwnd_, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+    menuOpen_ = false;
+
+    if (!IsWindow(hwnd_) || cmd == 0) return;
+    if (cmd >= 200) {
+        size_t idx = static_cast<size_t>(cmd - 200);
+        if (idx < list.size()) {
+            selectedRenderId_ = list[idx].id;
+        }
+    }
+    RegSetStr(L"LastRenderId", selectedRenderId_);
+    RefreshOutputLabel();
+    btVolume_.SetTargetRenderDevice(selectedRenderId_);
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
 void MainWindow::OnStartOrCancel() {
     if (btAudio_.IsConnected() || btAudio_.IsConnecting() ||
         connState_ == app::ConnState::Connected || connState_ == app::ConnState::Connecting) {
@@ -1252,7 +1424,10 @@ void MainWindow::OnStartOrCancel() {
     }
 
     const auto& dev = devices_[selectedDevice_];
+    connState_ = app::ConnState::Connecting;
     statusDetail_ = L"正在请求手机建立 A2DP 音频流…";
+    UpdateTrayTip();
+    InvalidateRect(hwnd_, nullptr, FALSE);
     btAudio_.Connect(dev.id);
 }
 

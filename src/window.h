@@ -56,6 +56,7 @@ private:
     void DrawBackground(Gdiplus::Graphics* g, int w, int h);
     void DrawHeader(Gdiplus::Graphics* g, int w);
     void DrawDeviceCard(Gdiplus::Graphics* g);
+    void DrawOutputCard(Gdiplus::Graphics* g);
     void DrawVolumeCard(Gdiplus::Graphics* g);
     void DrawPowerButton(Gdiplus::Graphics* g);
     void DrawFooter(Gdiplus::Graphics* g);
@@ -69,6 +70,7 @@ private:
         PrevBtn,
         NextBtn,
         DeviceBox,
+        OutputBox,
         MuteBtn,
         VolumeSlider,
         PowerBtn
@@ -81,12 +83,14 @@ private:
     void OnDevicesScanned(WPARAM seq, bt_audio::ScanResult* res);
     void SelectDeviceByIndex(int idx);
     void ShowDevicePopupMenu();
+    void ShowOutputPopupMenu();
+    void RefreshOutputLabel();
     void OnStartOrCancel();
     void OnStop();
     void OnToggleMute();
     void ApplyVolume(float ratio);
 
-    // 托盘
+    // 托盘与离屏缓冲
     void AddTrayIcon();
     void UpdateTrayTip();
     void RemoveTrayIcon();
@@ -94,6 +98,7 @@ private:
     void RestoreFromTray();
     void OnTrayIcon(LPARAM lp);
     void OnTrayMenu();
+    void DisposeBackBuffer();
 
     HWND hwnd_ = nullptr;
     HICON hIconBig_ = nullptr;
@@ -111,6 +116,8 @@ private:
     Gdiplus::RectF rcDeviceBox_{};
     Gdiplus::RectF rcPrev_{};
     Gdiplus::RectF rcNext_{};
+    Gdiplus::RectF rcOutCard_{};
+    Gdiplus::RectF rcOutBox_{};
     Gdiplus::RectF rcVolCard_{};
     Gdiplus::RectF rcMute_{};
     Gdiplus::RectF rcSliderHit_{};
@@ -122,6 +129,8 @@ private:
     std::vector<bt_audio::BtAudioDevice> devices_;
     int selectedDevice_ = -1;
     std::wstring lastDeviceId_;
+    std::wstring selectedRenderId_;
+    std::wstring selectedRenderName_ = L"跟随系统默认输出";
 
     app::ConnState connState_ = app::ConnState::Disconnected;
     app::AudioState audioState_ = app::AudioState::Idle;
@@ -151,6 +160,9 @@ private:
     Gdiplus::Font* fontBadge_ = nullptr;
     Gdiplus::Font* fontPercent_ = nullptr;
     Gdiplus::Font* fontBtn_ = nullptr;
+    Gdiplus::Bitmap* backBmp_ = nullptr;
+    int backBmpW_ = 0;
+    int backBmpH_ = 0;
 
     // 核心音频 & 蓝牙连接
     bt_audio::BtAudioConnection btAudio_;
